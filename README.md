@@ -171,6 +171,13 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 1: Aruba and AT&T removed as case types
+
+The add-case form no longer offers Aruba or AT&T: a new case is entered with its **SFDC Case ID** (Foundation). The
+Aruba case number, the AT&T case number and the RITM (asked for Aruba cases) are no longer needed to close; the RITM
+field on older Aruba cases is marked *(optional)*. Older Aruba / AT&T cases keep their numbers and fields. Bulk upload is
+unchanged.
+
 ## Nov 26 (d): Case Details optional to close, cute look, Queue count
 
 * **Closing**: the Case Details section is no longer required to close, for troubleshooting only and onsite / RMA cases
