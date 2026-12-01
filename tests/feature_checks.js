@@ -323,7 +323,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   // ---------- account in report, bulk upload, case counts ----------
   check('weekly report starts with Account Name', A.run("WEEKLY[0]")==='account');
   check('bulk parser reads a row and rejects a bad one', (()=>{A.run("ACCOUNTS=['Account A'];var __r=bkParse([['Case Type *','Case Number *','Account Name *','Received on PET Queue (yyyy-mm-dd hh:mm) *'],['Aruba','AR-77','account a','2026-11-10 09:30'],['Foo','','Zed','x']]);");return A.run("__r.rows.length")===2&&A.run("__r.rows[0].errs.length")===0&&A.run("__r.rows[0].acct")==='Account A'&&A.run("__r.rows[1].errs.length")>=3})());
-  /* Nov 26: Case Details are optional to close */ check('the account name is optional to close (Nov 26)', !A.run("missingFields({caseType:'att',attNo:'1',sfdc:[],items:[],sev:'Sev 1',cstatus:'FE Name',recv:1,model:'x',mw:{s:1,e:2},mwUp:[],pOrd:1,pDel:1,ceArr:1,account:''})").includes('Account Name') && A.run("missingFields({caseType:'att',attNo:'',sfdc:[],items:[],sev:'',cstatus:'',account:''}).join()") === 'Case Severity,Case Status,AT&T Case Number');
+  /* Nov 26: Case Details are optional to close */ check('the account name is optional to close (Nov 26)', !A.run("missingFields({caseType:'att',attNo:'1',sfdc:[],items:[],sev:'Sev 1',cstatus:'FE Name',recv:1,model:'x',mw:{s:1,e:2},mwUp:[],pOrd:1,pDel:1,ceArr:1,account:''})").includes('Account Name') && A.run("missingFields({caseType:'att',attNo:'',sfdc:[],items:[],sev:'',cstatus:'',account:''}).join()") === 'Case Severity,Case Status');   /* Dec 1: no AT&T number */
   A.run("SIMON=true;SIM_ST0=[];CASES=[];ACCOUNTS=['Account A'];NOTICEN=0;var __sn=sendAgentNotice;sendAgentNotice=function(){NOTICEN++};var __hdr=['Case Type','Case Number','Account Name','Received on PET Queue'];var __rows=[__hdr];for(var q=0;q<6;q++)__rows.push(['Aruba','AR-90'+q,'Account A','2026-11-10 09:30']);BK=bkParse(__rows);bkCommit();sendAgentNotice=__sn;");
   check('bulk upload adds every valid case', A.run("CASES.length")===6);
   check('bulk upload creates exactly one reminder alarm', A.run("CASES.reduce((n,c)=>n+c.items.filter(i=>i.rem).length,0)")===1);
@@ -401,7 +401,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   // ---------- Foundation case type: SFDC Case ID only, no RITM ----------
   A.run("ADDT='aruba';openAdd()");
   const af = String(A.els['add-card'].innerHTML);
-  check('Add Case offers Aruba, AT&T and Foundation', af.includes("addType('aruba')") && af.includes("addType('att')") && af.includes("addType('foundation')") && af.includes('>Foundation<'));
+  check('Add Case asks only for the SFDC Case ID (Dec 1: Aruba and AT&T removed)', !af.includes("addType('aruba')") && !af.includes("addType('att')") && !af.includes('Which case number') && /SFDC Case ID <span class="text-red-600">\*<\/span><\/label><input id="add-id"/.test(af) && A.run("ADDT") === 'foundation');
   A.run("addType('foundation')");
   const af2 = String(A.els['add-card'].innerHTML);
   check('Foundation asks for the SFDC Case ID', af2.includes('SFDC Case ID <span class="text-red-600">*</span>') && af2.includes('Enter the SFDC Case ID') && !af2.includes('Foundation Case Number'));
@@ -419,7 +419,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   A.run(`getCase('${fid}').sfdc=['']`);
   check('closing a Foundation case needs an SFDC Case ID but never a RITM', J(A.run(`JSON.stringify(missingFields(getCase('${fid}')))`)).includes('SFDC Case ID') && !J(A.run(`JSON.stringify(missingFields(getCase('${fid}')))`)).includes('RITM Number'));
   A.run(`getCase('${fid}').sfdc=['${fid}']`);
-  check('Aruba still asks for SFDC Case ID and RITM; AT&T asks for neither', (() => { const m = J(A.run("JSON.stringify(missingFields({caseType:'aruba',sfdc:[],items:[],mwUp:[]}))")), n = J(A.run("JSON.stringify(missingFields({caseType:'att',sfdc:[],items:[],mwUp:[]}))")); return m.includes('SFDC Case ID') && m.includes('RITM Number') && !n.includes('SFDC Case ID') && !n.includes('RITM Number'); })());
+  check('older Aruba / AT&T cases no longer need the Aruba number, AT&T number or RITM to close (Dec 1)', (() => { const m = J(A.run("JSON.stringify(missingFields({caseType:'aruba',sfdc:[],items:[],mwUp:[]}))")), n = J(A.run("JSON.stringify(missingFields({caseType:'att',sfdc:[],items:[],mwUp:[]}))")); return !m.includes('RITM Number') && !m.includes('Aruba Case Number') && !n.includes('AT&T Case Number') && !n.includes('RITM Number'); })());
   check('report filter has Foundation', htmlSrc.includes("['foundation','Foundation']"));
   A.run(`closeCase()`);
 
