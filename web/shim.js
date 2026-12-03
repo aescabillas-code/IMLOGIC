@@ -87,7 +87,7 @@
       if (!p.sent || now - p.sent > 10000) (p.w ? ws : p.op === 'list' ? ls : gs).push(p);
     });
     /* a message with saves carries only the saves, so its answer comes straight back (no waiting behind reads) */
-    (ws.length ? ws : ls.slice(0, 4).concat(gs.slice(0, 25))).forEach(function (p) { p.sent = now; reqs.push({ id: p.id, op: p.op, a: p.a }); });
+    (ws.length ? ws : ls.slice(0, 4).concat(gs.slice(0, 25))).forEach(function (p) { p.sent = now; p.tk = TICK + 1; reqs.push({ id: p.id, op: p.op, a: p.a }); });
     AWAIT = now;
     send('streamlit:setComponentValue', { value: { cid: CID, tick: ++TICK, reqs: reqs, ack: ACK.splice(0), have: haveVers() }, dataType: 'json' });
   }
@@ -181,6 +181,15 @@
     var d = ev.data;
     if (!d || d.type !== 'streamlit:render') return;
     var r = (d.args || {}).reply || {};
+    /* Dec 3: the server runs a newer build than this page: reload when it is safe (nothing being typed, no window open; the
+     * app tells through window.__safeReload), at the latest after 3 minutes. Unsaved changes are kept in the outbox. */
+    try { if (r.build && window.__BUILD && r.build !== window.__BUILD && !window.__RELOADING) { if (!window.__NEWB) { window.__NEWB = Date.now(); try { window.__newBuild && window.__newBuild(); } catch (e) {} }
+      /* Dec 3 (c): never in front of the person. Only while the tab is hidden (another tab or window in front), or after 10 minutes
+       * without any use with nothing open and nothing being typed. The page keeps working on the older build until then. */
+      var safe = true; try { safe = typeof window.__safeReload === 'function' ? !!window.__safeReload() : true; } catch (e) { safe = true; }
+      var hidden = document.visibilityState === 'hidden' || (window.parent !== window && (function () { try { return window.parent.document.visibilityState === 'hidden'; } catch (e) { return false; } })());
+      var idle = Date.now() - (LASTUSE || 0) > 600000;
+      if (safe && Date.now() - window.__NEWB > 4000 && (hidden || idle)) { window.__RELOADING = 1; setTimeout(function () { try { location.reload(); } catch (e) {} }, 300); } } } catch (e) {}
     var first = !SYNC;
     if (typeof r.now === 'number') { var sk = r.now - Date.now(); SKEW = SKEW == null ? sk : SKEW * 0.8 + sk * 0.2; }   // the server's clock (Nov 17)
     if (r.boot && (!BOOT_OK || CACHED)) { BOOT = r.boot; BOOT_OK = true; CACHED = false; window.__petCacheOnly = false; }
@@ -208,6 +217,10 @@
       b.version = dl.version;
     });
     if (r.vers) { VERS = r.vers; onVers(); cacheSoon(); }
+    /* Dec 3: a message can be replaced by the next one before the server reads it (the newest value wins, as in Streamlit).
+     * A save still unanswered after two later messages were answered is sent again at once (was: after 10 s).
+     * The server never applies the same request twice, so sending it again is safe. */
+    Object.keys(PEND).forEach(function (k) { var p = PEND[k]; if (p.w && p.sent && p.tk && TICK - p.tk >= 2) { p.sent = 0; p.tk = 0; } });
     if (Object.keys(PEND).some(function (k) { return !PEND[k].sent; })) kick();
   });
 
