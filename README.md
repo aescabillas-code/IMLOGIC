@@ -171,6 +171,26 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 3 (i): several-day events, more repeat options, tasks with their own dates, Join button, team background
+
+- **Event over several days.**
+  - The form has **Start date** and **End date (optional)**. A timed event runs from the start date and time to the end date and time; an all-day event covers every day in the range.
+  - It shows on each day of the range. In the Week view, several-day and all-day items sit under the day headers, so they stay in view while scrolling.
+  - The details show "Dates: … → … (3 days)".
+  - Reminders come once, before the start.
+- **Repeat.**
+  - **Every [number]** plus a tile: Daily, Weekly, Bi-weekly or Monthly (Does not repeat and Every weekday are still there). A blank number means 1, so for example Every 3 × Weekly is every 3 weeks.
+  - **Ends on** is optional.
+  - The form and the details describe it in words, e.g. "Every 2 weeks on Thursday (bi-weekly)".
+  - Items saved before this keep working the same.
+- **Tasks with their own date and time.**
+  - Each task has **Date**, **to** (optional end date), **Time** and **Reminder**.
+  - A task with no date follows the event (each repeat too). A task with a date (or a date range) shows on the Tasks page on those days, and its reminder comes before its time on its first day.
+- **Location or meeting link.** A pasted Teams / Zoom / Meet / Webex link turns into a **Join** button once added (＋ Add or Enter). Right-click it (or ✎ Edit) to change it; Remove clears it. The details view's Join button can be right-clicked to edit too.
+- **Team background.**
+  - A picture the **Developer** uploads (Settings › Appearance › **Upload for everyone**) is saved on the server and shows on everyone's calendar, live. She can remove it for everyone.
+  - Anyone else's upload stays their own (kept in their browser) and shows only on their screen, over the team picture.
+
 ## Dec 3 (h): the Developer has all access; Plot OT or Add event when clicking a time
 
 - **Developer: all access.** Arianne Escabillas (Developer) now also has the calendar's name dropdown, so she can open anyone's calendar. This replaces the Dec 3 (g) rule below, which hid it from her.
