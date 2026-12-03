@@ -977,8 +977,11 @@ def task_merge(old: Any, new: Any) -> Any:
     rm = set(str(x) for x in (old.get("rm") or []) if x) | set(str(x) for x in (new.get("rm") or []) if x)
     if rm:
         new["rm"] = sorted(rm)[-300:]
-    os_, ns = old.get("subs"), new.get("subs")
-    if isinstance(os_, list) or isinstance(ns, list):
+    # Dec 4: calendar projects keep their milestones (`ms`) the same way as the subtasks / tasks (`subs`)
+    for fld in ("subs", "ms"):
+        os_, ns = old.get(fld), new.get(fld)
+        if not (isinstance(os_, list) or isinstance(ns, list)):
+            continue
         om = {str(x.get("id")): x for x in (os_ or []) if isinstance(x, dict) and x.get("id")}
         out, seen = [], set()
         for x in ns or []:
@@ -993,7 +996,7 @@ def task_merge(old: Any, new: Any) -> Any:
         for k, o in om.items():
             if k not in seen and k not in rm:
                 out.append(o)
-        new["subs"] = out
+        new[fld] = out
     # Dec 3 (b): completions of a recurring Admin Task (one per day / week / month) from both screens are kept;
     # a completion reopened on either screen (listed in `orm` as "period@time") stays removed
     oo, no = old.get("occ"), new.get("occ")

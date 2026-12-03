@@ -171,6 +171,73 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 4 (d): no Gantt in the Calendar tab, simpler repeat, smaller pop-ups, PET Audit keeps its place
+
+- **Calendar tab:** the Gantt chart above the month grid is removed. The Gantt chart lives on the Projects page.
+- **Repeat:** choose **Does not repeat** or **🔁 Recurring**.
+  - Recurring shows **Every [number]** with **Days / Weeks / Months / Years** tiles (e.g. every 2 days, every 2 weeks, every 3 months, every year), plus the optional "Ends on".
+  - A blank number means 1.
+  - Items saved before keep working: "bi-weekly" opens as every 2 weeks, and "every weekday" still repeats on weekdays until changed.
+- **Pop-up windows** (case, add, settings, announcements, calendar add / edit / details, PET Audit / Admin Task, OT, log-in fix and the others) are drawn a size smaller (86%), so the text is no longer too big.
+- **PET Audit:** clicking a switch no longer jumps the window to the top. The window is only rewritten where it changed and keeps its scroll position.
+
+## Dec 4 (c): Projects page (Project Tracker), everything clickable, multi-day spans, tasks no longer reset
+
+- **Calendar side menu ▸ Projects** (the only new menu item) opens the **Project Tracker**, laid out like the mock-up:
+  - **Header:** project picker, filter (only my projects) and ＋ New project.
+  - **Summary:** status (On Track / At Risk / Behind / Overdue / Completed), dates, PM, the Overall Progress ring, and Total / Completed / In Progress / Not Started counts. The counts filter the Gantt chart.
+  - **Project Timeline & Milestones:** a stepper with done ✓, current 📍 and upcoming ○.
+  - **Gantt Chart:** Task / Phase, Start, End and Progress bars, on a month (or week / day) scale with a dashed Today line. › expands the subtasks.
+  - **Calendar – Project View:** Month / Week / Day / Agenda, ‹ › and a month picker. Click a day to add an activity to the project.
+  - **Upcoming Activities** with Meeting / Task / Milestone / Event / Reminder badges; View All opens the agenda.
+  - **Project Key Dates.**
+- **Everything opens.**
+  - Tasks, subtasks and milestones open their own details (dates, due, reminder, PM, assignees, subtasks, Mark as done, Open project, Edit).
+  - Events and reminders open their details. The project name opens the project.
+- **Part of project:** any event, task or reminder can be linked to a project. It then shows in the project's calendar and upcoming activities.
+- **Project activities in the calendar:** a project's tasks show on their due day and its milestones on their date, next to the other events and tasks. Clicking one opens it.
+- **Several-day events are a span.** The event shows once (and its name at the start of each week). The other days show a thin band, not an item to do, and it is not in Today's Focus, Upcoming or the counts on those days. Its activities can be spread over the days.
+- **Fix: adding tasks no longer resets the ones added before.** An older save echoing back from the server used to replace what was just added (calendar tasks, admin subtasks). Unechoed saves are now kept and joined with the echo.
+
+## Dec 4 (b): Gantt chart on the month view; light switches in the PET Audit
+
+- **Gantt chart** in place of the line timeline, on top of the month grid.
+  - Pick a project. Each row is the event, a milestone (◆ on its day), a task (bar over its dates, filled by its progress) or a subtask (dashed bar under its task).
+  - Rows show the assignees' initials, with weekend shading and today's column.
+  - The PM and project progress are in the header. The chart scrolls when there are many rows; click a row to open the project.
+- **PET Audit switches.**
+  - Every Yes / No / N/A is now a three-position light switch (✗ No · N/A · ✓ Yes). The knob slides to the choice: red for No, grey for N/A, green for Yes.
+  - At Risk and Revisit are two-position switches; At Risk Yes is red.
+  - Clicking the chosen position again clears it.
+  - Values save as before.
+
+## Dec 4: new PET Audit fields, tabs fixed, Developer log-in tool, planner + project tracker with a timeline
+
+- **PET Audit window ("What to look for").**
+  - The reference / PET case # is kept, and so is the Owner, who gets the productivity point.
+  - **Date and time fields** (enter in the store's local time; the window says so): Store Hours, Part ETA (Promised Time), Actual Delivery Date, Field Engineer ETA, Scissor Lift.
+  - **Yes / No / N/A toggles:** Scissor Lift (Confirmed), Spotter, Maintenance Window from T2 (Confirmed), Maintenance Window from Store (Confirmed).
+  - **At Risk (Yes / No):** Yes turns the window header red and flags the row red in the PET Audits list.
+  - **Next Action Plan** and **Observation** text boxes.
+  - **Revisit (Yes / No):** Yes asks for a reason (required).
+  - **Miss:** FE / Vendor / PET / T2 / OM / SC / Other, with a "Specify" field (required for Other).
+  - The list shows Part ETA, FE ETA, Scissor lift, Spotter, MW T2 / Store, At risk, Revisit and Miss.
+  - The old Dispatch template / MW / Work-order-hold fields are gone from the window. The vendor list upload in Settings is still there; it no longer feeds the audit.
+- **Case / task tabs.**
+  - The Incident Cases / PET Audits / Admin Tasks tabs no longer squash to nothing when a filter inside (Open / Completed / All, Show all) makes the list long.
+  - The open tab's table now scrolls inside the panel, with a sticky header, down to its last row.
+- **Developer only: add a missing log-in record.** Reports › Agent productivity › Attendance › **🛠️ Add a missing log-in record (Developer)**. Pick the name, date and time, plus a reason ("System glitch…" by default). It is saved to the database at once (the same record a sign-in writes) and logged. Managers and June can still use the per-row ✎ / ＋ Add log-in fix.
+- **Calendar: planner + project tracker.**
+  - In the add / edit form, **📊 Track as a project** adds a **Project manager**, **◆ Milestones** (date, assignees) and a timeline.
+  - Every task can be **assigned** to people and gets **subtasks**, each with its own assignee.
+  - **👥 Add everyone** invites the whole team as attendees. Anyone can assign anyone.
+  - The project manager and everyone assigned see the project on their calendar. Assignees tick their own milestones, tasks and subtasks; the project manager can edit the project.
+  - Milestones show on their calendar day.
+  - The details view shows the project manager, milestones, tasks with subtasks and assignees, and the project progress (milestones + tasks + subtasks).
+  - **Month view timeline:** replaced by a Gantt chart in Dec 4 (b).
+  - Milestones from two screens merge like tasks (server `task_merge` now also merges `ms`).
+- **Typing kept.** Text typed in the add / edit window but not saved yet is no longer lost when a live update redraws the window.
+
 ## Dec 3 (k): Jeff's schedule is set once (weekly), not week by week
 
 - **Calendar › Settings › Account information › 🗓️ My weekly schedule** has one field per weekday (Mon–Sun). Each takes HH:MM-HH:MM, OFF or PTO.
