@@ -88,6 +88,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await sleep(800);
   const jSees = await J.f.evaluate(() => ({ list: calFor(calMe(), calTodayK()).some(x => x.title === 'Live 1:1 with agent'), stored: CAL.some(x => x.title === 'Live 1:1 with agent') }));
   check('an item for a specific person shows on that person\'s screen, not on others\'', ms5 >= 0 && ms5 < 2500 && jSees.stored && !jSees.list, { ms5, jSees });
+  // Dec 3 (i): a several-day event with a task over several days saves and shows live; the Developer's background reaches everyone
+  await M.f.evaluate(k => { calOpen(k); calAt(k, 9 * 60); document.getElementById('ci-title').value = 'Live 3-day offsite'; document.getElementById('ci-date2').value = calAddK(k, 2); document.getElementById('ci-t2').value = '17:00'; ci('scope', 'all'); document.getElementById('cs-t').value = 'Book the bus'; document.getElementById('cs-dt').value = k; document.getElementById('cs-d2').value = calAddK(k, 1); calSubAdd(); calItemSave(); calClose(); }, today);
+  const ms6 = await wait(A, k => { const it = CAL.find(x => x.title === 'Live 3-day offsite'); return !!it && it.dk2 === calAddK(k, 2) && [0, 1, 2].every(i => calFor(calMe(), calAddK(k, i)).some(x => x.id === it.id)) && it.subs.some(x => x.t === 'Book the bus' && x.d2 === calAddK(k, 1)); }, today);
+  check('Dec 3 (i): a 3-day event (with a task over 2 days) saves and shows on the other screens on each day', ms6 >= 0 && ms6 < 2500, ms6);
+  const bgOk = await M.f.evaluate(() => new Promise(res => { const c = document.createElement('canvas'); c.width = 400; c.height = 250; const g = c.getContext('2d'); g.fillStyle = '#946'; g.fillRect(0, 0, 400, 250); c.toBlob(bl => { const me0 = ME; ME = { role: 'manager', name: 'Arianne Escabillas' }; applyMe(); calBgSet(new File([bl], 'bg.png', { type: 'image/png' })); setTimeout(() => { const v = CALBGT; ME = me0; applyMe(); res(v.slice(0, 40)); }, 600); }, 'image/png'); }));
+  const ms7 = await wait(A, v => CALBGT.slice(0, 40) === v && CALBGT.length > 100, bgOk);
+  const aBg = await A.f.evaluate(() => { calOpen(); const r = /url\(/.test(document.getElementById('cal-modal').style.background); calClose(); return r; });
+  check('…a background uploaded by the Developer shows on everyone\'s calendar within about a second', !!bgOk && ms7 >= 0 && ms7 < 2500 && aBg, { ms7, aBg });
+  await M.f.evaluate(() => { const me0 = ME; ME = { role: 'manager', name: 'Arianne Escabillas' }; applyMe(); calBgClear(); ME = me0; applyMe(); });
+  const ms8 = await wait(J, () => !CALBGT);
+  check('…and removing it clears it for everyone', ms8 >= 0, ms8);
   check('no browser errors', !A.errs.length && !M.errs.length && !J.errs.length, A.errs.concat(M.errs, J.errs));
   await b.close(); console.log(fails ? 'RESULT: FAIL (' + fails + ')' : 'RESULT: PASS'); process.exit(fails ? 1 : 0);
 })();
