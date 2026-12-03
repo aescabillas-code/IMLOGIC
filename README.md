@@ -171,6 +171,31 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 3 (k): Jeff's schedule is set once (weekly), not week by week
+
+- **Calendar › Settings › Account information › 🗓️ My weekly schedule** has one field per weekday (Mon–Sun). Each takes HH:MM-HH:MM, OFF or PTO.
+- **💾 Save my schedule** saves it as his weekly schedule. It repeats every week until he changes it again.
+- Saving replaces any one-day changes already saved for those weekdays from today on.
+- One-day changes are still possible: click the shift on the calendar.
+- The old week-by-week editor (‹ › weeks) is removed.
+
+## Dec 3 (j): add a missing log-in, OT pre / post only, Jeff's schedule in the calendar, OT or event by shift, Today's Focus
+
+- **Add (or correct) a log-in.** For a day wrongly tagged Absent, or a log-in the system failed to save.
+  - Who: managers, the Developer and June John Cruz.
+  - Where: **＋ Add log-in / ✎ Change log-in** in Reports › Performance › Attendance (new **Fix** column), and in the Shift Schedule day pop-up ("🕘 Log-in this day").
+  - Pick the time and a reason (required). It is saved at once to the same attendance record the sign-in writes, so the report, the Absent tag and the round robin use it straight away on every screen.
+  - It keeps who added it, why, and what was there before. The report marks it ✎.
+- **OT is pre-shift or post-shift only** (no "far from shift"), by the nearest shift. OT with gaps stays as separate blocks, so two pre-shift blocks with a gap show as two pre-shift OTs. Old "far" records are re-typed the same way. The OT report and Excel have Pre-shift / Post-shift columns only.
+- **Shift Schedule:** Jeff Bote and Maricar Dela Cruz are no longer listed. A manager sets his own schedule in **Calendar › Settings › Account information › 🗓️ My weekly schedule** (see Dec 3 k).
+- **Clicking a time in the calendar (agents and the Developer):**
+  - **Inside their shift**, it opens the add activity form straight away.
+  - **Outside their shift**, it asks: **Plot OT**, **Add event**, or **Event with OT**.
+    - **Event with OT** adds the event and plots its time outside the shift as OT (reason required).
+    - The OT is linked to the event, and its reason says which event.
+- **Today's Focus** is what the welcome page shows from the calendar (tick to complete, Open to view). It is also in the Day view.
+- **No visible redraw.** The add / edit / details windows and the Shift Schedule day pop-up are only rewritten when their content changed, keeping their scroll and the field being typed in. The welcome page also updates when the calendar is closed.
+
 ## Dec 3 (i): several-day events, more repeat options, tasks with their own dates, Join button, team background
 
 - **Event over several days.**
