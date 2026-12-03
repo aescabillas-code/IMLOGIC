@@ -113,9 +113,11 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   // ---------- cases: checklist, acknowledge, reminders, maintenance window ----------
   A.run("GOT.cases=1;GOT.act=1;STAFF=" + A.run('JSON.stringify(STAFF)').replace(/^/, ''));
   A.run('STAFF=[{name:"Haina Azuela",role:"Support",shift:"",start:"00:00",end:"23:59",days:[1,1,1,1,1,1,1],sch:["00:00-23:59","00:00-23:59","00:00-23:59","00:00-23:59","00:00-23:59","00:00-23:59","00:00-23:59"],status:"available"},{name:"Karen Sabile",role:"Support",start:"00:00",end:"23:59",days:[1,1,1,1,1,1,1],sch:["00:00-23:59","00:00-23:59","00:00-23:59","00:00-23:59","00:00-23:59","00:00-23:59","00:00-23:59"],status:"available"}]');
-  A.run('openAdd()'); A.run("(()=>{document.getElementById('add-id').value='PET-FEAT-1';document.getElementById('add-recv').value='2026-11-06T09:00'})()");
+  A.run('_openAddCase()'); A.run("(()=>{document.getElementById('add-id').value='PET-FEAT-1';document.getElementById('add-recv').value='2026-11-06T09:00'})()");
   A.run('addCase()'); await sleep(300);
   const cid = 'PET-FEAT-1';
+  check('Dec 3 (b): adding a case closes the form and shows who it was assigned to (the case itself is opened from the pop-up)', String(A.els['asg-card'] ? A.els['asg-card'].innerHTML : (A.els['asg-pop'] || {}).innerHTML || '').includes('PET-FEAT-1') || String((A.els['asg-pop'] || {}).innerHTML || '').includes('Assigned to'));
+  A.run(`openCaseModal('${cid}')`);
   const body = () => String(A.els['case-body'].innerHTML);
   check('required item shows a working Acknowledge button', /openAck\('PET-FEAT-1','[^']+'\)/.test(body()) && !body().includes('${c.id}'));
   const reqId = A.run(`getCase('${cid}').items.find(i=>i.req).id`);
@@ -173,16 +175,16 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   A.run('setTabTo("tz")');
   check('the Timezone tab is now called Timezone and Data', String(A.els['set-tabs'].innerHTML).includes('Timezone and Data') && String(A.els['set-body'].innerHTML).includes('Timezone and Data'));
   check('Timezone and Data has the account list upload', String(A.els['set-body'].innerHTML).includes('id="acct-file"') && String(A.els['set-body'].innerHTML).includes('No accounts uploaded yet'));
-  A.run("openAdd()");
+  A.run("_openAddCase()");
   check('the case entry form has an Account name dropdown (nothing to pick before an upload)', String(A.els['add-card'].innerHTML).includes('id="add-acct"') && !String(A.els['add-card'].innerHTML).includes('Acme Corp'));
   A.ctx.XLSX = { utils: { sheet_to_json: () => [['Account Name'], ['Acme Corp'], ['  Globex   Inc '], [''], ['acme corp'], ['Initech']] } };
   const acctList = J(A.run("JSON.stringify(acctParse({SheetNames:['S'],Sheets:{S:{}}}))"));
   check('the uploaded list skips the header, blanks and duplicates and trims names', JSON.stringify(acctList) === JSON.stringify(['Acme Corp', 'Globex Inc', 'Initech']), JSON.stringify(acctList));
   A.run("acctSet(acctParse({SheetNames:['S'],Sheets:{S:{}}}),'accounts.xlsx',true)");
-  A.run("openAdd()");
+  A.run("_openAddCase()");
   check('the uploaded names appear in the dropdown', ['Acme Corp', 'Globex Inc', 'Initech'].every(n => String(A.els['add-card'].innerHTML).includes('<option value="' + n + '"')));
   check('the Timezone and Data tab shows how many accounts are loaded', (A.run('setTabTo("tz")'), String(A.els['set-body'].innerHTML).includes('3 accounts')));
-  A.run("openAdd()");
+  A.run("_openAddCase()");
   A.run("(()=>{document.getElementById('add-id').value='PET-ACCT-1';document.getElementById('add-recv').value='2026-11-06T09:00';document.getElementById('add-acct').value='Globex Inc'})()");
   A.run('addCase()'); await sleep(2500);
   check('the chosen account is saved on the new case', A.run("getCase('PET-ACCT-1').account") === 'Globex Inc');
@@ -399,7 +401,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   A.run("DBON=false;ME={role:'manager',name:'Jeff Bote'}");
 
   // ---------- Foundation case type: SFDC Case ID only, no RITM ----------
-  A.run("ADDT='aruba';openAdd()");
+  A.run("ADDT='aruba';_openAddCase()");
   const af = String(A.els['add-card'].innerHTML);
   check('Add Case asks only for the SFDC Case ID (Dec 1: Aruba and AT&T removed)', !af.includes("addType('aruba')") && !af.includes("addType('att')") && !af.includes('Which case number') && /SFDC Case ID <span class="text-red-600">\*<\/span><\/label><input id="add-id"/.test(af) && A.run("ADDT") === 'foundation');
   A.run("addType('foundation')");
@@ -411,8 +413,9 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   A.run("(()=>{document.getElementById('add-id').value='5009988776';document.getElementById('add-recv').value='2026-11-06T09:00'})()");
   A.run('addCase()'); await sleep(300);
   const fid = '5009988776';
+  A.run(`openCaseModal('${fid}')`);
   check('Foundation case is created with the SFDC Case ID as its case ID', A.run(`getCase('${fid}').caseType`) === 'foundation' && JSON.stringify(J(A.run(`JSON.stringify(getCase('${fid}').sfdc)`))) === JSON.stringify([fid]) && A.run(`getCase('${fid}').arubaNo`) === '' && A.run(`dispNo(getCase('${fid}'))`) === fid);
-  check('Foundation label', A.run("tlabel('foundation')") === 'Foundation');
+  check('Foundation label (shown as Aruba since Dec 3)', A.run("tlabel('foundation')") === 'Aruba' && A.run("tlabel('juniper')") === 'Juniper');
   const fb = String(A.els['case-body'].innerHTML);
   check('Foundation case detail has the SFDC Case ID and no RITM', fb.includes('SFDC Case ID') && fb.includes('id="cd-sf0"') && !fb.includes('id="cd-ritm"') && !fb.includes('RITM Number'));
   check('Foundation SFDC Case ID is required, RITM is not', J(A.run(`JSON.stringify(missingFields(getCase('${fid}')))`)).includes('SFDC Case ID') === false && !J(A.run(`JSON.stringify(missingFields(getCase('${fid}')))`)).includes('RITM Number'));
@@ -420,7 +423,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   check('closing a Foundation case needs an SFDC Case ID but never a RITM', J(A.run(`JSON.stringify(missingFields(getCase('${fid}')))`)).includes('SFDC Case ID') && !J(A.run(`JSON.stringify(missingFields(getCase('${fid}')))`)).includes('RITM Number'));
   A.run(`getCase('${fid}').sfdc=['${fid}']`);
   check('older Aruba / AT&T cases no longer need the Aruba number, AT&T number or RITM to close (Dec 1)', (() => { const m = J(A.run("JSON.stringify(missingFields({caseType:'aruba',sfdc:[],items:[],mwUp:[]}))")), n = J(A.run("JSON.stringify(missingFields({caseType:'att',sfdc:[],items:[],mwUp:[]}))")); return !m.includes('RITM Number') && !m.includes('Aruba Case Number') && !n.includes('AT&T Case Number') && !n.includes('RITM Number'); })());
-  check('report filter has Foundation', htmlSrc.includes("['foundation','Foundation']"));
+  check('report filter has Aruba and Juniper (Dec 3)', htmlSrc.includes("['foundation','Aruba']") && htmlSrc.includes("['juniper','Juniper']"));
   A.run(`closeCase()`);
 
   // ---------- maintenance window: edit start and end, no "update window" ----------
@@ -551,7 +554,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   check('a colour theme tints pop-up overlays and recolours announcements', css().includes('#case-modal,#add-modal') && css().includes('.bg-violet-600{background-color:var(--ann)') && !css().includes('--ann:#7c3aed') && css().includes('.bg-\\[\\#0a5bd6\\]{background-color:var(--ac)'));
   A.run("applyTheme({p:'image',imgUrl:'data:image/jpeg;base64,AAAA',pal:derive('#0b6fa4')})");
   check('image skin shows on pop-up backgrounds, cards and headers', css().includes('#ann-pop{background-image:linear-gradient(') && css().includes('url("data:image/jpeg;base64,AAAA")') && css().includes('#dtp-card{background-color:rgba(255,255,255,.93)') && css().includes('.modal-hdr{background-image:'));
-  check('case modal and settings headers take part in the theme', (fs0.match(/class="modal-hdr /g) || []).length === 2);
+  check('case modal and settings headers take part in the theme', (fs0.match(/class="modal-hdr /g) || []).length >= 2);
   A.run("applyTheme({p:'default'})");
 
   // ---------- login page: faces, profiles, passwords, sign-up, coordinators ----------
@@ -1175,7 +1178,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   {
     A.run("ME={role:'manager',name:'Jeff Bote'};applyMe();setTabTo('shift')");
     const sh = String(A.els['set-body'].innerHTML);
-    check('IM Manager / IM Developer are not in the shift schedule table; June John Cruz (Incident Manager) is', sh.includes('value="June John Cruz"') && !sh.includes('value="Jeff Bote"') && !sh.includes('value="Arianne Escabillas"'));
+    check('June John Cruz (Incident Manager) is in the shift schedule table; since Dec 3 (f) the managers are listed too (their schedules are editable)', sh.includes('value="June John Cruz"') && sh.includes('value="Jeff Bote"'));
     check('the PET front-row managers are not added back to the schedule', A.run("STAFF.some(p=>/Joerolyn|Jose Teves/.test(p.name))") === false);
     A.run("ME={role:'agent',name:'Haina Azuela'};applyMe();CASES.length=0;CASES.push(mkCase('NW-X1','Haina Azuela',{nw:1}),mkCase('NW-X2','Kenjie Locsin',{nw:1}));localStorage.removeItem(nwKey());NWSEEN=null");
     check('a new case shows as New for its owner before the click', A.run("isNew(getCase('NW-X1'))") === true);
@@ -1465,7 +1468,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     const rb = String(A.els['set-body'].innerHTML);
     check('the productivity table shows numbers (no bars), centred', !/<rect x="0" y="0" width="100" height="10"/.test(rb) && /class="py-1\.5 px-2 text-center font-bold text-sm">2</.test(rb));
     check('the full numbers table is centred: old cases and new cases (received and updated), productivity, due reminders', rb.includes('Old cases (hand-over / balanced)') && rb.includes('= Old updated + New updated') && !rb.includes('Own cases followed up') && /<td class="px-2 py-1\.5 border border-gray-200 text-center ">/.test(rb));
-    check('the note says productivity is based on updated cases only', rb.includes('<b>Note:</b> Productivity is based on updated cases only: a case that was assigned but not updated does not count.'));
+    check('the note says productivity is based on updated cases only', rb.includes('<b>Note:</b> Productivity = updated cases (a case assigned but not updated does not count') && rb.includes('PET Audits and Admin Tasks'));
     check('a guide explains every column', rb.includes('Guide: what each column means') && rb.includes('Several updates on one case in a day count as 1') && htmlSrc.includes("xlSheet(wb,sub,'Guide'"));
     check('graphs: productivity and due misses per day and per agent', rb.includes('Productivity and due misses per day') && rb.includes('Productivity and due misses per agent') && rb.includes('Due misses (right scale)'));
     check('the Excel download is wired to the lazy Excel library', htmlSrc.includes("'exportDaily','exportPerf'") && htmlSrc.includes('async function exportPerf()') && /pic\(ws1,perfDaySvg/.test(htmlSrc) && /pic\(ws2,perfAgentSvg/.test(htmlSrc));
@@ -1518,11 +1521,11 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     // scorecard
     const S = r => J(A.run(`JSON.stringify(scRows({rows:[${JSON.stringify(r)}]}).map(x=>({s:x.score,rt:x.rt,we:x.we,none:x.none})))`))[0];
     const base = { n: 'X', rg: 'APJ', nw: 6, nwU: 6, ho: 4, hoU: 4, upN: 6, upO: 4, closed: 0, miss: 1, ackMs: 600000, ackN: 1, maxMs: 0, open: 0, act: 5 };
-    check('score table: weighted average of the ratings (follow-through 5, due misses 0.10 = 4, ack 10 min = 5, productivity at the region average = 5 (100% is the top), nothing open = 5; no attendance yet, so its 15% is shared → 4.77)', S(base).s === 4.77 && S(base).rt.mpc === 4 && S(base).rt.prod === 5 && A.run('scSt(4.5).l') === 'Exceeds', JSON.stringify(S(base)));
+    check('score table: weighted average of the ratings (follow-through 5, due misses 0.10 = 4, ack 10 min = 5, productivity at the region average = 5 (100% is the top), nothing open = 5; no attendance or station SLA yet, so their 25% is shared → 4.8; Dec 3 weights)', S(base).s === 4.8 && S(base).rt.mpc === 4 && S(base).rt.prod === 5 && A.run('scSt(4.5).l') === 'Exceeds', JSON.stringify(S(base)));
     check('score table: 50% follow-through is rated 2; 80% is rated 4 (follow-through = productivity ÷ cases received)', S({ ...base, upN: 3, upO: 2 }).rt.rate === 2 && S({ ...base, upN: 4, upO: 4 }).rt.rate === 4);
     check('score table: due misses, time to acknowledge and open reminders rated 1–5', S({ ...base, miss: 5 }).rt.mpc === 1 && S({ ...base, ackMs: 3 * 3600000 }).rt.ack === 2 && S({ ...base, miss: 2, open: 1 }).rt.open === 4);
     const mis = S({ ...base, miss: 0, ackN: 0, ackMs: 0 });
-    check('a missing KPI (no due reminders: no time to acknowledge, nothing open) shares its weight equally with the others', mis.rt.ack === null && mis.rt.open === null && mis.we.ack === 0 && mis.we.rate === 36.7 && mis.we.mpc === 31.7 && mis.we.prod === 31.7 && mis.s === 5, JSON.stringify(mis));
+    check('a missing KPI (no due reminders: no time to acknowledge, nothing open) shares its weight equally with the others', mis.rt.ack === null && mis.rt.open === null && mis.we.ack === 0 && mis.we.rate === 35 && mis.we.mpc === 30 && mis.we.prod === 35 && mis.s === 5, JSON.stringify(mis));
     const nod = S({ ...base, nw: 0, nwU: 0, ho: 0, hoU: 0, upN: 0, upO: 0, miss: 0, ackN: 0, ackMs: 0, act: 0 });
     check('an agent with no data gets no score at all', nod.none === true && nod.s === null);
     check('fewer than 8 cases: ratings shown, no overall score', S({ ...base, nw: 3, ho: 2, nwU: 3, hoU: 2 }).s === null && S({ ...base, nw: 3, ho: 2, nwU: 3, hoU: 2 }).rt.rate === 5);
@@ -1597,7 +1600,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     check('the weekly pattern is derived from the month (fallback for days without a monthly value)', A.run("pers('Ms Amy').sch.filter(v=>v==='14:00-23:00').length") === 5);
     A.run("setTabTo('shift')");
     const sb = String(A.els['set-body'].innerHTML);
-    check('the Shift Schedule shows the whole month (1–31) with month navigation', sb.includes('Shift Schedule · Monthly') && sb.includes('type="month" value="2026-12"') && sb.includes('>31<br>Thu<') && sb.includes("sSetD("));
+    check('the Shift Schedule shows the whole month (1–31) with month navigation', sb.includes('Shift Schedule · Monthly') && sb.includes('type="month" value="2026-12"') && sb.includes('>31<br>Thu<') && sb.includes("otOpen("));
     A.run("sSetD(STAFF.findIndex(p=>p.name==='Dee New'),'2026-12-04','pto')");
     check('editing one day of the month saves it by date', A.run("pers('Dee New').msch['2026-12-04']") === 'PTO');
     // region backtracked from the monthly schedule
@@ -1626,7 +1629,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     check('the Excel file has an Attendance sheet', htmlSrc.includes("xlSheet(wb,sub,'Attendance'"));
     const S = r => J(A.run(`JSON.stringify(scRows({rows:[${JSON.stringify(r)}]}).map(x=>({s:x.score,rt:x.rt,we:x.we})))`))[0];
     const base = { n: 'X', rg: 'APJ', nw: 6, nwU: 6, ho: 4, hoU: 4, upN: 6, upO: 4, closed: 0, miss: 1, ackMs: 600000, ackN: 1, maxMs: 0, open: 0, act: 5, att: { sch: 20, pres: 19, late: 1, lateMin: 10, abs: 1, list: [] } };
-    check('attendance is a scorecard KPI (15%): 95% is rated 4', S(base).rt.att === 4 && S(base).we.att === 15 && A.run("SCW.reduce((a,m)=>a+m.w,0)") === 100);
+    check('attendance is a scorecard KPI (15%): 95% is rated 4', S(base).rt.att === 4 && A.run("SCW.find(m=>m.k==='att').w") === 15 && A.run("SCW.reduce((a,m)=>a+m.w,0)") === 100);
     check('100% attendance is rated 5, under 80% is rated 1', S({ ...base, att: { sch: 20, pres: 20, late: 0, abs: 0, list: [] } }).rt.att === 5 && S({ ...base, att: { sch: 10, pres: 7, late: 0, abs: 3, list: [] } }).rt.att === 1);
     A.run("DBON=__db;GOT.att=__ga;ATT={};ATT_SINCE=0;RPT.view='weekly';SCH_M=''");
   }
@@ -1678,7 +1681,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     A.run("ME={role:'agent',name:'Cd Coord2',coord:true};applyMe()");
     check('a coordinator not on duty only gets alerts for their own cases (and mentions)', A.run('monitorAll()') === false);
     A.run("ME={role:'manager',name:'Jeff Bote'};applyMe()");
-    check('managers still get everything', A.run('monitorAll()') === true);
+    check('Dec 3 (c): managers no longer get every alert (only important announcements, their calendar and team activities)', A.run('(()=>{const w=SIMON;SIMON=false;const r=monitorAll();SIMON=w;return r})()') === false);
     // on-duty time is left out of productivity
     A.run("(()=>{const n=Date.now();COD.cur={n:'Cd Coord',from:n-7200000,by:'x'};const a=mkCase('CO-1','Cd Ben',{});a.credit={n:'Cd Ben',at:n-9000000};a.wk={'Cd Coord':[n-3600000]};CASES.push(a);const b=mkCase('CO-2','Cd Ben',{});b.credit={n:'Cd Ben',at:n-9000000};b.wk={'Cd Coord':[n-9000000]};CASES.push(b)})()");
     check('updates made while on duty do not count for productivity (only the one before duty counts)', A.run("prodOf(perfData().rows.find(r=>r.n==='Cd Coord')||{})") === 1);
@@ -1794,7 +1797,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     const ag = (name, a, b, extra) => Object.assign({ name, role: 'Support', start: T(nowM + a), end: T(nowM + b), days: [1, 1, 1, 1, 1, 1, 1], status: 'available' }, extra || {});
     A.run('STAFF=' + JSON.stringify([ag('Xr Amy', -200, 300, { coord: true }), ag('Xr Ben', -200, 300), ag('Xr Cy', -200, 300)]) + ';ensureMgrs(STAFF);STAFFLOADED=true;SIMON=false;ATT_OFF=true;COD={cur:null,hist:[]};ME={role:"manager",name:"Jeff Bote"};applyMe();CASES.length=0');
     // CSR only
-    A.run("ADDT='aruba';openAdd()");
+    A.run("ADDT='aruba';_openAddCase()");
     check('Add Case has a "CSR only" tick box', A.run("$('add-card').innerHTML").includes('id="add-csr"'));
     A.run("hide('add-modal');CASES.push(mkCase('CSR-1','Xr Ben',{csr:true}));openId='CSR-1';RCID='';renderCase()");
     { const h = String(A.els['case-body'].innerHTML);

@@ -73,9 +73,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   A.run("(()=>{const c=mkCase('PET-OLD','Haina Azuela');const r=c.items[0].rem;r.at=Date.now()-600000;r.setAt=Date.now()-1200000;CASES.push(c);remCheck()})()");
   const oldQuiet = A.run('remOpen') === false;
   console.log('old alarm not replayed after a refresh:', oldQuiet);
+  // Dec 3 (c): managers no longer get every alert (only important announcements); the IM POC still monitors everything
+  A.run("(()=>{const c=mkCase('PET-MGR','Haina Azuela');c.items[0].rem.at=Date.now()+60000;CASES.push(c);remCheck()})()");
+  const mgrQuietOk = A.run('remOpen') === false;
+  console.log('a manager does not get the monitoring pop-up (Dec 3 c):', mgrQuietOk);
+  A.run("ME={role:'agent',name:'Karen Sabile',coord:true};remQueue=[];remOpen=false;SEENT.clear()");
   A.run("(()=>{const c=mkCase('PET-NEW','Haina Azuela');c.items[0].rem.at=Date.now()+60000;CASES.push(c);remCheck()})()");
-  const rang = A.run('remOpen') === true && A.run("CURKEY") === 'rem-pop|mon';
-  console.log('fresh alarm rings (monitoring popup + its own sound):', rang);
+  const rang = mgrQuietOk && A.run('remOpen') === true && A.run("CURKEY") === 'rem-pop|mon';
+  console.log('fresh alarm rings for the IM POC (monitoring popup + its own sound):', rang);
   A.run('popClose()'); A.run('syncSound()');
   const stopped = A.run("CURKEY===''&&!CURA&&!BEEP&&!ASND['rem-pop']");
   console.log('sound stopped when the alert was closed:', stopped);
