@@ -99,6 +99,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await M.f.evaluate(() => { const me0 = ME; ME = { role: 'manager', name: 'Arianne Escabillas' }; applyMe(); calBgClear(); ME = me0; applyMe(); });
   const ms8 = await wait(J, () => !CALBGT);
   check('…and removing it clears it for everyone', ms8 >= 0, ms8);
+  // Dec 3 (j): a manager adds a log-in (wrongly Absent / not saved by the system): saved to the database at once, seen on every screen
+  const fixK = today;
+  const fx = await M.f.evaluate(([n, k]) => { attFixOpen(n, k); const ok0 = !!document.getElementById('attf-t'); document.getElementById('attf-t').value = '00:05'; document.getElementById('attf-r').value = 'The system did not save the log-in'; attFixSave(); const a = ATT[attId(n, k)]; return { ok0, in: a && a.in, by: a && a.fix && a.fix.by }; }, [agent, fixK]);
+  const ms9 = await wait(J, ([n, k, t]) => { const a = ATT[attId(n, k)]; return !!a && +a.in === t && !!a.fix; }, [agent, fixK, fx.in]);
+  check('Dec 3 (j): a log-in added by a manager is saved to the database and shows on the other screens within about a second', fx.ok0 && !!fx.in && ms9 >= 0 && ms9 < 2500, { fx, ms9 });
+  await J.p.reload(); await sleep(3500); J.f = J.p.frames().find(x => x.url().includes('/app')) || J.f;
+  const ms10 = await wait(J, ([n, k, t]) => { const a = ATT[attId(n, k)]; return !!a && +a.in === t && !!a.fix; }, [agent, fixK, fx.in], 12000);
+  check('…and it is still there after a reload (kept in the database)', ms10 >= 0, ms10);
+  // Dec 3 (k): Jeff sets his weekly schedule once in Calendar › Settings; it saves and reaches the other screens
+  const wkOk = await M.f.evaluate(() => { calOpen(); calSec('set'); const e = [...document.querySelectorAll('#cal-modal .ms-in')].find(x => x.getAttribute('data-d') === '2'); if (!e) return false; e.value = '09:30-18:30'; const i = STAFF.findIndex(p => p.name === 'Jeff Bote'); calMySchedSave(i); calClose(); return STAFF[i].sch[2] === '09:30-18:30'; });
+  const ms11 = await wait(A, () => { const p = STAFF.find(x => x.name === 'Jeff Bote'); return !!p && Array.isArray(p.sch) && p.sch[2] === '09:30-18:30'; });
+  check('Dec 3 (k): a weekly schedule Jeff sets in the calendar saves and shows on the other screens', wkOk && ms11 >= 0 && ms11 < 3000, { wkOk, ms11 });
   check('no browser errors', !A.errs.length && !M.errs.length && !J.errs.length, A.errs.concat(M.errs, J.errs));
   await b.close(); console.log(fails ? 'RESULT: FAIL (' + fails + ')' : 'RESULT: PASS'); process.exit(fails ? 1 : 0);
 })();

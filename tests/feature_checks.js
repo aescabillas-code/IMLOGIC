@@ -1178,7 +1178,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   {
     A.run("ME={role:'manager',name:'Jeff Bote'};applyMe();setTabTo('shift')");
     const sh = String(A.els['set-body'].innerHTML);
-    check('June John Cruz (Incident Manager) is in the shift schedule table; since Dec 3 (f) the managers are listed too (their schedules are editable)', sh.includes('value="June John Cruz"') && sh.includes('value="Jeff Bote"'));
+    check('June John Cruz (Incident Manager) is in the shift schedule table; Jeff Bote and Maricar Dela Cruz are not (Dec 3 j)', sh.includes('value="June John Cruz"') && !sh.includes('value="Jeff Bote"') && !sh.includes('value="Maricar Dela Cruz"'));
     check('the PET front-row managers are not added back to the schedule', A.run("STAFF.some(p=>/Joerolyn|Jose Teves/.test(p.name))") === false);
     A.run("ME={role:'agent',name:'Haina Azuela'};applyMe();CASES.length=0;CASES.push(mkCase('NW-X1','Haina Azuela',{nw:1}),mkCase('NW-X2','Kenjie Locsin',{nw:1}));localStorage.removeItem(nwKey());NWSEEN=null");
     check('a new case shows as New for its owner before the click', A.run("isNew(getCase('NW-X1'))") === true);

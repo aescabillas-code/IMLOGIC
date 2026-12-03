@@ -74,18 +74,18 @@ const SH = process.env.SHOTS || '/home/claude/build';
   await p.locator('#cio-reason').fill('Escalation coverage'); await p.locator('#cal-item button:has-text("Save OT")').click(); await p.waitForTimeout(300);
   await p.evaluate(k => { calClose(); otOpen(1, k); }, k); await p.waitForTimeout(150);
   r = await p.evaluate(() => ({ ots: OTS.map(o => [o.n, o.kind, o.mins, o.reason]), labels: [...document.querySelectorAll('#ot-card .ot-on b')].map(x => x.textContent) }));
-  ok(r.ots.length === 2 && r.ots.some(o => o[1] === 'pre' && o[3] === 'Backlog') && r.ots.some(o => o[1] === 'far' && o[3] === 'Escalation coverage'), 'plotting from the calendar with a reason saves the OT, each with its type ' + JSON.stringify(r.ots));
-  ok(r.labels.includes('PRE') && r.labels.includes('FAR'), 'the Shift Schedule day pop-up shows the plotted tiles labelled PRE / FAR ' + JSON.stringify(r.labels));
+  ok(r.ots.length === 2 && r.ots.some(o => o[1] === 'pre' && o[3] === 'Backlog') && r.ots.some(o => /^(pre|post)$/.test(o[1]) && o[3] === 'Escalation coverage'), 'plotting from the calendar with a reason saves the OT, each with its type ' + JSON.stringify(r.ots));
+  ok(r.labels.length >= 2 && r.labels.every(x => /^(PRE|POST)$/.test(x)), 'the Shift Schedule day pop-up shows the plotted tiles labelled PRE / POST (no FAR) ' + JSON.stringify(r.labels));
   await p.screenshot({ path: SH + '/u4_ot_day.png' });
   await p.evaluate(() => otClose()); await p.waitForTimeout(150);
   r = await p.evaluate(() => { const tiles = [...document.querySelectorAll('#settings .sch-tile')], t = tiles.find(b => b.querySelector('.ot-mk')), plain = tiles.find(b => !b.querySelector('.ot-mk') && b.closest('tr') === (t && t.closest('tr'))); if (t) t.scrollIntoView({ block: 'center', inline: 'center' }); return t ? { h: Math.round(t.getBoundingClientRect().height), h0: plain ? Math.round(plain.getBoundingClientRect().height) : -1, chip: !!document.querySelector('#settings .ot-chip') } : null; });
   ok(r && r.h === r.h0 && !r.chip, 'Dec 3 (c): the OT day keeps the same tile size as the others (only a corner marker) ' + JSON.stringify(r));
   await p.locator('#settings .sch-tile:has(.ot-mk)').first().hover(); await p.waitForTimeout(250);
   r = await p.evaluate(() => { const d = document.getElementById('ot-tip'); return d && getComputedStyle(d).display !== 'none' ? d.innerText : ''; });
-  ok(/Pre-shift/.test(r) && /Far from shift/.test(r) && /Backlog/.test(r) && /Escalation coverage/.test(r), 'hovering the day shows the plotted OT with type, time and reason ' + JSON.stringify(r));
+  ok(/Pre-shift/.test(r) && !/Far from shift/.test(r) && /Backlog/.test(r) && /Escalation coverage/.test(r), 'hovering the day shows the plotted OT with type, time and reason ' + JSON.stringify(r));
   await p.screenshot({ path: SH + '/u5_schedule_types.png' });
   r = await p.evaluate(() => { const P = pers('Karen Sabile'), k = dkey(wall(simNow())), sl = slotOf(P, wall(simNow())); return { post: otKindCalc(P, k, sl.b, sl.b + 30), post2: otKindCalc(P, k, sl.b + 30, sl.b + 60), pre: otKindCalc(P, k, sl.a - 60, sl.a), far: otKindCalc(P, k, sl.b + 120, sl.b + 150) }; });
-  ok(r.post === 'post' && r.post2 === 'post' && r.pre === 'pre' && r.far === 'far', 'types: within 1 h after the shift = post-shift, within 1 h before = pre-shift, else far from shift ' + JSON.stringify(r));
+  ok(r.post === 'post' && r.post2 === 'post' && r.pre === 'pre' && r.far === 'post', 'types: after the shift = post-shift, before it = pre-shift (by the nearest shift; no far from shift) ' + JSON.stringify(r));
 
   // ---------- OT in the round robin ----------
   r = await p.evaluate(() => { closeSettings(); const H = pers('Haina Azuela'), now = simNow(), n = minOf(now), k = dkey(wall(now)), a = Math.floor(n / 30) * 30, s = unwall(new Date(...k.split('-').map((x, i) => i === 1 ? +x - 1 : +x), Math.floor(a / 60), a % 60));
