@@ -50,6 +50,18 @@ class TaskMerge(unittest.TestCase):
         self.assertEqual([x["id"] for x in st.get("tasks", "ADM-2")["subs"]], ["b"])
 
 
+    def test_project_milestones_from_both_screens_are_kept(self):
+        """Dec 4: a calendar project's milestones merge like its tasks (added on either screen kept, newest tick kept)."""
+        st = app.MemStore()
+        base = {"id": "p1", "title": "Rollout", "ms": [{"id": "m1", "t": "Kick-off", "d": "2026-12-05", "done": False, "ts": 1}], "subs": [], "rm": []}
+        app.execute(st, "put", {"c": "cal", "id": "p1", "data": base})
+        app.execute(st, "put", {"c": "cal", "id": "p1", "data": dict(base, ms=[{"id": "m1", "t": "Kick-off", "d": "2026-12-05", "done": True, "ts": 5}])})
+        app.execute(st, "put", {"c": "cal", "id": "p1", "data": dict(base, ms=base["ms"] + [{"id": "m2", "t": "Go-live", "d": "2026-12-20", "ts": 4}])})
+        ms = {x["id"]: x for x in st.get("cal", "p1")["ms"]}
+        self.assertTrue(ms["m1"]["done"])
+        self.assertIn("m2", ms)
+
+
 class BuildReload(unittest.TestCase):
     def test_page_knows_its_build_and_key_follows_it(self):
         d = app.build_frontend()

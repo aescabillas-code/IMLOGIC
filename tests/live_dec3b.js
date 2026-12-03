@@ -111,6 +111,27 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const wkOk = await M.f.evaluate(() => { calOpen(); calSec('set'); const e = [...document.querySelectorAll('#cal-modal .ms-in')].find(x => x.getAttribute('data-d') === '2'); if (!e) return false; e.value = '09:30-18:30'; const i = STAFF.findIndex(p => p.name === 'Jeff Bote'); calMySchedSave(i); calClose(); return STAFF[i].sch[2] === '09:30-18:30'; });
   const ms11 = await wait(A, () => { const p = STAFF.find(x => x.name === 'Jeff Bote'); return !!p && Array.isArray(p.sch) && p.sch[2] === '09:30-18:30'; });
   check('Dec 3 (k): a weekly schedule Jeff sets in the calendar saves and shows on the other screens', wkOk && ms11 >= 0 && ms11 < 3000, { wkOk, ms11 });
+  // Dec 4: a project (manager, milestones, tasks with assignees) saves live; the assignee sees it and ticks only their own items
+  const lpj = await M.f.evaluate(([n, k]) => { calOpen(k); calAt(k, 10 * 60); document.getElementById('ci-title').value = 'Live project'; calKeep(); CI.proj = true; CI.pm = 'Jeff Bote'; CI.ms = [{ id: 'mA', t: 'Live milestone', d: calAddK(k, 1), done: false, who: [n], ts: Date.now() }, { id: 'mB', t: 'Not theirs', d: calAddK(k, 2), done: false, who: ['June John Cruz'], ts: Date.now() }]; CI.subs = [{ id: 'sA', t: 'Live task', d: '', due: '', rem: null, done: false, who: [n], kids: [{ id: 'kA', t: 'Live subtask', done: false, who: [n], ts: Date.now() }], ts: Date.now() }]; calItemSave(); calClose(); const it = CAL.find(x => x.title === 'Live project'); return it && it.id; }, [agent, today]);
+  const ms12 = await wait(A, id => { const it = CAL.find(x => x.id === id); return !!it && calVisible(it, calMe()) && (it.ms || []).length === 2; }, lpj);
+  check('Dec 4: a project with milestones and tasks assigned to an agent reaches the agent\'s calendar within about a second', !!lpj && ms12 >= 0 && ms12 < 2500, ms12);
+  const at = await A.f.evaluate(id => { const it = CAL.find(x => x.id === id); const edit = calCanEdit(it); calMsTick(id, 'mA', true); calMsTick(id, 'mB', true); calKidTick(id, 'sA', 'kA', true); const x = CAL.find(y => y.id === id); return { edit, mine: x.ms.find(m => m.id === 'mA').done, other: x.ms.find(m => m.id === 'mB').done, kid: x.subs[0].kids[0].done }; }, lpj);
+  check('…the agent cannot edit the project but ticks their own milestone and subtask (not someone else\'s)', !at.edit && at.mine && !at.other && at.kid, at);
+  const ms13 = await wait(M, id => { const x = CAL.find(y => y.id === id); return !!x && x.ms.find(m => m.id === 'mA').done && x.subs[0].kids[0].done && !x.ms.find(m => m.id === 'mB').done; }, lpj);
+  check('…and the manager sees the ticks within about a second', ms13 >= 0 && ms13 < 2500, ms13);
+  // Dec 4: only the Developer adds a missing log-in record
+  const dv = await J.f.evaluate(() => { attAddOpen(); const june = !!document.getElementById('att-fix') && !document.getElementById('att-fix').classList.contains('hidden'); attFixClose(); return { june, can: attDevCan() }; });
+  check('Dec 4: June John Cruz (not the Developer) cannot add a log-in record', !dv.june && !dv.can, dv);
+  // Dec 4 (c): adding tasks one after another (each saved at once) never resets the ones added before
+  await M.f.evaluate(() => { taskNew('admin'); tset('name', 'Live quick subs'); taskCreate(); });
+  for (const v of ['one', 'two', 'three', 'four']) { await M.f.fill('#tk-sub', v); await M.f.press('#tk-sub', 'Enter'); await sleep(40); }
+  const seenA = []; for (let i = 0; i < 15; i++) { seenA.push(await M.f.evaluate(() => { const t = TASKS.find(x => x.name === 'Live quick subs'); return (t.subs || []).map(x => x.t).join(','); })); await sleep(80); }
+  await M.f.evaluate(() => taskClose());
+  await M.f.evaluate(k => { calOpen(k); calAt(k, 600); document.getElementById('ci-title').value = 'Live quick tasks'; calItemSave(); }, today); await sleep(300);
+  for (const v of ['t1', 't2', 't3']) { await M.f.evaluate(v => { const it = CAL.find(x => x.title === 'Live quick tasks'); calItemOpen(it.id); calViewEdit(); document.getElementById('cs-t').value = v; calSubAdd(); calItemSave(); }, v); await sleep(60); }
+  const seenC = []; for (let i = 0; i < 15; i++) { seenC.push(await M.f.evaluate(() => { const t = CAL.find(x => x.title === 'Live quick tasks'); return (t.subs || []).map(x => x.t).join(','); })); await sleep(80); }
+  await M.f.evaluate(() => calClose());
+  check('Dec 4 (c): tasks / subtasks added one after another stay (the earlier ones are never reset while saving)', [...new Set(seenA)].join('|') === 'one,two,three,four' && [...new Set(seenC)].join('|') === 't1,t2,t3', { a: [...new Set(seenA)], c: [...new Set(seenC)] });
   check('no browser errors', !A.errs.length && !M.errs.length && !J.errs.length, A.errs.concat(M.errs, J.errs));
   await b.close(); console.log(fails ? 'RESULT: FAIL (' + fails + ')' : 'RESULT: PASS'); process.exit(fails ? 1 : 0);
 })();

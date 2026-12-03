@@ -13,8 +13,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   for (const X of [A, B]) await X.f.evaluate(() => { ME = { role: 'manager', name: 'Jeff Bote' }; applyMe(); saveMe(); lpHide(); try { hideWelcome() } catch (e) {} render() });
 
   // PET Audit made on A shows on B
-  const audId = await A.f.evaluate(() => { taskNew('audit'); tset('ref', 'PET-LIVE-1'); tset('dtc', 'Y'); tset('whR', 'SC'); tset('whNote', 'Waiting on supply chain'); taskCreate(); const id = TASKS[0].id; taskClose(); return id; });
-  let ms = await wait(B, id => TASKS.some(t => t.id === id && t.ref === 'PET-LIVE-1' && t.whR === 'SC'), audId);
+  const audId = await A.f.evaluate(() => { taskNew('audit'); tset('ref', 'PET-LIVE-1'); tset('liftC', 'Y'); tset('miss', 'SC'); tset('missNote', 'Waiting on the part'); taskCreate(); const id = TASKS[0].id; taskClose(); return id; });
+  let ms = await wait(B, id => TASKS.some(t => t.id === id && t.ref === 'PET-LIVE-1' && t.miss === 'SC' && t.liftC === 'Y'), audId);
   check('a PET Audit added on one screen shows on another within about a second', ms >= 0 && ms < 2500, ms);
   await B.f.evaluate(() => caseTab('audit'));
   ms = await wait(B, () => /PET-LIVE-1/.test((document.getElementById('task-pane') || {}).innerText || ''));
