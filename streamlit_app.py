@@ -967,6 +967,60 @@ def avail_keep_signins(old: Any, new: Any) -> Any:
     return new
 
 
+def task_merge(old: Any, new: Any) -> Any:
+    """Tasks (Dec 3): a PET Audit / Admin Task is saved as one document. When two screens save it at about the same time,
+    subtasks added on either screen are kept (a removed subtask is listed in `rm`), a subtask ticked on either screen keeps
+    its newest state (`ts`), and the history lines of both are kept."""
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return new
+    new = dict(new)
+    rm = set(str(x) for x in (old.get("rm") or []) if x) | set(str(x) for x in (new.get("rm") or []) if x)
+    if rm:
+        new["rm"] = sorted(rm)[-300:]
+    os_, ns = old.get("subs"), new.get("subs")
+    if isinstance(os_, list) or isinstance(ns, list):
+        om = {str(x.get("id")): x for x in (os_ or []) if isinstance(x, dict) and x.get("id")}
+        out, seen = [], set()
+        for x in ns or []:
+            if not isinstance(x, dict) or not x.get("id"):
+                continue
+            k = str(x["id"])
+            seen.add(k)
+            if k in rm:
+                continue
+            o = om.get(k)
+            out.append(o if o is not None and _num(o.get("ts")) > _num(x.get("ts")) else x)
+        for k, o in om.items():
+            if k not in seen and k not in rm:
+                out.append(o)
+        new["subs"] = out
+    # Dec 3 (b): completions of a recurring Admin Task (one per day / week / month) from both screens are kept;
+    # a completion reopened on either screen (listed in `orm` as "period@time") stays removed
+    oo, no = old.get("occ"), new.get("occ")
+    if isinstance(oo, list) or isinstance(no, list):
+        orm = set(str(x) for x in (old.get("orm") or []) if x) | set(str(x) for x in (new.get("orm") or []) if x)
+        if orm:
+            new["orm"] = sorted(orm)[-300:]
+        byp: Dict[str, Any] = {}
+        for x in list(no or []) + list(oo or []):
+            if not isinstance(x, dict) or not x.get("p"):
+                continue
+            if "%s@%s" % (x.get("p"), x.get("at")) in orm:
+                continue
+            k = str(x["p"])
+            if k not in byp or _num(x.get("at")) < _num(byp[k].get("at")):
+                byp[k] = x
+        new["occ"] = sorted(byp.values(), key=lambda e: _num(e.get("at")))[-500:]
+    ol, nl = old.get("log"), new.get("log")
+    if isinstance(ol, list) and isinstance(nl, list):
+        keyf = lambda e: (e.get("ts"), e.get("by"), e.get("a"), e.get("d")) if isinstance(e, dict) else None
+        have = {keyf(e) for e in nl}
+        merged = nl + [e for e in ol if isinstance(e, dict) and keyf(e) not in have]
+        merged.sort(key=lambda e: _num(e.get("ts")), reverse=True)
+        new["log"] = merged[:200]
+    return new
+
+
 STATUS_FIELDS = ("status", "reason", "reasonNote", "reasonAt", "availAt", "eosAux", "stTs")
 
 
@@ -1037,8 +1091,17 @@ def execute(store: MemStore, op: str, a: Dict[str, Any]) -> Any:
             body = att_keep_first(store.get(c, i), body)
         elif c == "avail":
             body = avail_keep_signins(store.get(c, i), body)
+            att = body.pop("att", None) if isinstance(body, dict) else None
+            if isinstance(att, dict) and isinstance(att.get("id"), str) and isinstance(att.get("doc"), dict):
+                try:   # Dec 3: the log-in of the shift is saved by the server together with the sign-in (cannot get lost)
+                    aid = _id(att["id"])
+                    store.put("att", aid, att_keep_first(store.get("att", aid), _body(att["doc"])))
+                except Exception:  # noqa: BLE001
+                    pass
         elif c == "config" and i == "staff":
             body = staff_keep_status(store.get(c, i), body)
+        elif c in ("tasks", "cal"):          # Dec 3 (c): calendar items have subtasks too (ticked on two screens at once)
+            body = task_merge(store.get(c, i), body)
         store.put(c, i, body)
         return {"id": i, "version": store.version(c)}
     if op == "patch":
@@ -1099,6 +1162,7 @@ class Bridge:
         self.done: Dict[str, Dict[str, Any]] = {}       # cid -> {request id: result}, kept until the browser acknowledges
         self.seen: Dict[str, float] = {}
         self.have: Dict[str, Dict[str, int]] = {}       # cid -> {collection: version the browser holds}
+        self.acked: Dict[str, Dict[str, float]] = {}    # cid -> {request id: when}: answered and acknowledged (Dec 3: a copy sent again is not applied twice)
         self.err: Optional[str] = None
         self.lock = threading.Lock()
         self._sizes: Dict[Tuple[str, int], int] = {}     # (collection, version) -> JSON size of the whole collection
@@ -1128,15 +1192,21 @@ class Bridge:
                 self.seen.pop(old, None)
                 self.done.pop(old, None)
                 self.have.pop(old, None)
+                self.acked.pop(old, None)
             have = msg.get("have")
             if isinstance(have, dict):
                 self.have[cid] = {str(k)[:80]: int(v) for k, v in list(have.items())[:60] if isinstance(v, (int, float))}
             bucket = self.done.setdefault(cid, {})
+            done = self.acked.setdefault(cid, {})
             for rid in msg.get("ack") or []:
-                bucket.pop(str(rid), None)
+                if bucket.pop(str(rid), None) is not None:
+                    done[str(rid)] = now
+            if len(done) > 3000:
+                for k in sorted(done, key=done.get)[:1000]:
+                    done.pop(k, None)
             for r in msg.get("reqs") or []:
                 rid = str(r.get("id"))
-                if rid in bucket:
+                if rid in bucket or rid in done:
                     continue
                 try:
                     bucket[rid] = {"ok": execute(self.store, str(r.get("op")), r.get("a") or {})}
@@ -1227,11 +1297,24 @@ def absorb(bridge: Bridge, prev: Optional[Dict[str, Any]], value: Optional[Dict[
 
 
 # ============================================================================= Streamlit UI
+BUILD = ""                     # build of the page being served (set by build_frontend)
+
+
+def _frontend():
+    """(page directory, build) — cached once per server process by main()."""
+    d = build_frontend()
+    return d, BUILD
+
+
 def build_frontend() -> str:
     """Write the component page (the app HTML with the shim injected) and return its directory."""
     html = (ROOT / "web" / "im_logic.html").read_text(encoding="utf-8")
     shim = (ROOT / "web" / "shim.js").read_text(encoding="utf-8")
-    page = html.replace("<head>", "<head><script>" + shim.replace("</script", "<\\/script") + "</script>", 1)
+    global BUILD
+    BUILD = hmac.new(b"b", (html + shim).encode("utf-8"), "sha1").hexdigest()[:12]
+    # Dec 3: the page knows its build; when the server runs a newer one, open pages reload themselves (see shim.js)
+    # Dec 3 (c): the page paints the app's background colour at once (no white while it loads)
+    page = html.replace("<head>", "<head><style>html,body{background:#f4f7f9}</style><script>window.__BUILD=" + json.dumps(BUILD) + ";</script><script>" + shim.replace("</script", "<\\/script") + "</script>", 1)
     d = pathlib.Path(tempfile.gettempdir()) / "im_logic_component"
     d.mkdir(parents=True, exist_ok=True)
     # Faster opening: the two built-in login pictures (about 0.75 MB of text inside the page) become separate image files
@@ -1328,7 +1411,12 @@ def main() -> None:
     if store_err:
         slot.error(store_err)
 
-    component = components.declare_component("pet_station", path=st.cache_resource(show_spinner=False)(build_frontend)())
+    # Dec 3 (c): the build is read from the cached build on every run. Streamlit runs this whole file again now and then;
+    # BUILD was then blank, the app's frame got another key and Streamlit rebuilt it: a white screen, then a reload.
+    global BUILD
+    fe = st.cache_resource(show_spinner=False)(_frontend)()
+    BUILD = fe[1]
+    component = components.declare_component("pet_station", path=fe[0])
 
     # Speed: the browser talks to the server about once a second. Inside a fragment, each of those messages re-runs only
     # this small part of the page (not the whole script, sidebar and styles), so answers come back faster and nothing on the
@@ -1340,13 +1428,20 @@ def main() -> None:
         _bridge_run(st, component, bridge)
 
 
+def _ckey() -> str:
+    """The app's frame always has the same key, so Streamlit never rebuilds it (a rebuilt frame is a white screen and a
+    reload). Dec 3 (c): the key no longer carries the build; pages on an older build reload themselves in the background
+    (shim.js: only while the tab is hidden or the person is idle)."""
+    return "pet_station"
+
+
 def _bridge_run(st, component, bridge: "Bridge", in_fragment: bool = True) -> None:
     prev = st.session_state.get("last_msg")
     # Speed: the message the browser just sent is already in the session state when this run starts. Handling it before
     # the page is drawn puts the answer into this same run (one run per request instead of two). If it is not there,
     # the lines below still handle it exactly as before.
     try:
-        early = st.session_state.get("pet_station")
+        early = st.session_state.get(_ckey())
         if isinstance(early, dict) and early.get("cid") and early.get("tick") is not None:
             if not (prev is not None and early.get("tick") == prev.get("tick") and early.get("cid") == prev.get("cid")):
                 bridge.handle(early)
@@ -1361,7 +1456,9 @@ def _bridge_run(st, component, bridge: "Bridge", in_fragment: bool = True) -> No
     except Exception as ex:  # noqa: BLE001
         reply = {"now": now_ms(), "ok": False, "err": f"{ex.__class__.__name__}", "store": getattr(bridge.store, "kind", "?"),
                  "vers": None, "down": True, "synced": prev is not None, "res": {}}
-    value = component(reply=reply, key="pet_station", default=None)
+    if isinstance(reply, dict):
+        reply["build"] = BUILD
+    value = component(reply=reply, key=_ckey(), default=None)
     try:
         prev, rerun = absorb(bridge, prev, value, reply)
     except Exception:  # noqa: BLE001

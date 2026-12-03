@@ -171,6 +171,255 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 3 (h): the Developer has all access; Plot OT or Add event when clicking a time
+
+- **Developer: all access.** Arianne Escabillas (Developer) now also has the calendar's name dropdown, so she can open anyone's calendar. This replaces the Dec 3 (g) rule below, which hid it from her.
+- **Clicking a time in the calendar** (a half hour in Week / Day, a day in Month):
+  - **Agents and the Developer** get a small pop-up: **⏱ Plot OT** or **📅 Add event**.
+    - **Plot OT** opens the OT plotting form at that time. A time inside the shift moves to right after the shift.
+    - **Add event** opens the add activity form at that time.
+  - **Managers** go straight to the add form, as before.
+- **Clean-up.** I removed code nothing used any more:
+  - the old Shift Schedule tile selection, Plot OT and reason pop-up, and Remove-selected;
+  - the old calendar form chips and their styles;
+  - other helpers nothing called.
+
+  Saving, live updates and attendance are unchanged and covered by the live tests. A new live test plots OT from the calendar as an agent and checks it reaches the manager's screen within about a second.
+
+## Dec 3 (g): dashboard tiles fixed, one event form, event details view, OT on the calendar, teams and roles
+
+- **Dashboard tiles fixed.** The calendar's styles (its `.stat` rules among them) were reaching the dashboard's tiles and made their text overlap. They now apply only inside the calendar windows.
+- **Profiles › Team.**
+  - Jeff Bote (manager of both teams) and Maricar Dela Cruz (director) are not listed.
+  - New option: **Dual role (Incident + Vendor Management)**. A dual-role person is in both teams and still gets incident cases from the round robin.
+- **Arianne Escabillas is tagged Developer**, not Manager (Profiles and the calendar's Settings).
+- **Name dropdown (whose calendar):** shown to managers only, so they can see their people's schedules. The Developer and agents see their own calendar.
+- **Add / edit window:**
+  - No thick colored line on top.
+  - One form, no Event / Task / Reminder tabs.
+  - **Event details** on top, every field labelled in words: Title, Date, Start / End time, Category, Repeat, Priority, Status, Who is this event for?, Location or meeting link, Description, Links.
+  - **🔔 Reminder for this event** sits beside the event header.
+  - Below it, **Tasks to do for this event**: each task has Done, Task, Due time, its own Reminder and a Remove button.
+  - **Remind by:** Desktop notification and / or In-app pop-up.
+- **Task reminders.** A task of an event reminds on its own, N minutes before its due time. With no due time, it is due at the event start.
+- **Tasks and Reminders pages.**
+  - Tasks lists the tasks of events; they can be ticked there.
+  - Reminders lists the reminders of events and their tasks.
+- **Opening a saved item** shows its details, not the form:
+  - Header: icon, title, category / priority / status chips; Edit, Duplicate, Delete.
+  - Details: Date, Time, Recurrence (with the next date), Location (with Join), Description, Attendees and the task checklist with progress.
+  - Side panel: Status, Reminder (with channels), Category, Priority and Task progress. Changes save straight away.
+  - Footer: Close and **Mark as completed**.
+- **OT moved to the calendar.**
+  - The Shift Schedule day pop-up no longer plots OT. It is view only again for agents; admins can still change the shift there.
+  - The OT marker, hover details and the "OT plotted this day" list still show on the Shift Schedule.
+  - The day pop-up's **📅 Plot OT in the Calendar** button opens the calendar's OT form.
+  - In the add window, **⏱ Plot overtime (OT) instead** opens the same form: person (managers, the Developer and June John Cruz can pick anyone), date, start / end in 30-minute steps, and a reason (required). It shows the OT type (pre / post / far) as you go.
+  - Plotted OT shows on the calendar (month / week / day / agenda) and in **Upcoming Activities**. Clicking it shows its details, with **Remove OT**.
+
+## Dec 3 (f): compact calendar, its own font, editable shift, background picture, one simple form
+
+- **Compact.** The calendar is drawn at 80% size and fits a 1366×768 laptop.
+- **Own font.** It keeps its own font (Inter / Segoe UI) whatever font the app theme uses; a wide theme font made text overflow.
+- **Editable shift.** Managers, the Developer and June John Cruz can click the shift shown on the calendar (month day, week header, day box) to change that day's shift. It saves to the Shift Schedule as usual.
+- **Background picture.** Settings › Appearance › **Upload picture** sets a background for the calendar. It is made smaller and kept in this browser for this person; **Remove** goes back to the green default.
+- **One short form** for adding and editing:
+  - title, Event / Task / Reminder and category;
+  - date and time (All day, ⚡ Urgent);
+  - chips that open only what is needed: **Tasks** (a checklist inside any event, task or reminder), **Reminder** (desktop and/or in-app, on by default), **Location / meeting link**, **Links**, **Who it is for**, **Repeat**, **Notes**, **Priority & status**.
+
+  A chip turns green when that part is set.
+
+## Dec 3 (e): "My Calendar" look, specific people, link buttons, desktop / in-app reminders
+
+The calendar now looks like the supplied design. It is still the full-screen window opened by the 📅 icon, and saving, live sync, sharing and reminders work as before.
+
+**Layout.**
+- **Sidebar:** Calendar · Tasks · Reminders · Settings.
+- **Top bar:** Month · Week · Day · Agenda, ‹ date ›, Today, search, whose calendar (managers), your initials, ×.
+- **Main card:** the view.
+- **Right panels:**
+  - Calendar: Upcoming Activities, My Productivity and Today's Focus.
+  - Day view: Event Details with a Join Meeting button.
+  - Tasks: Tasks Overview, My Tasks and Task Progress.
+  - Reminders: Reminders for the day, Upcoming and Categories.
+  - Agenda: a mini month, Agenda Summary and Categories.
+- **Bottom:** a quote bar.
+
+**Views.**
+- **Month:** a dark-green day header; today is a green circle.
+- **Week:** day cards plus a time grid (Tasks and Reminders show columns of cards).
+- **Day:** a big date badge with wide event rows.
+- **Agenda:** Today / Tomorrow / Upcoming groups with category, priority and status.
+
+Clicking any empty slot or day still opens the add window. Tasks, Reminders and Agenda also have their **+ Add** button, as in the design.
+
+**Add / Edit Activity.**
+- Tabs: Event / Task / Reminder.
+- Left column: Title, Description, Date & Time (All-day, ⚡ Urgent), Location, Links, and who it is for.
+- Right column: Category, Priority, Status, Recurrence (with the next occurrence), Notification / Reminder, Subtasks.
+- Footer: Delete / Clear, Cancel, Save.
+
+**Who it is for.**
+- **Only me** (or, for managers, the selected person's calendar).
+- **Specific people:** pick names. It shows and reminds only them, plus whoever made it.
+- **Everyone:** managers, the Developer and June John Cruz only.
+
+**Links are buttons.**
+- A Teams / Zoom / Google Meet / Webex link shows as a **Join … meeting** button.
+- Other links show as **Open <name>** with a fitting icon.
+- **Right-click** any link button to edit its name or address, or remove it.
+
+**Reminders.** Desktop notification and/or the in-app pop-up only (no email or mobile).
+- Each item has its own time and channels.
+- Settings › Notification Settings turns either on or off for you; the browser asks once for desktop permission.
+
+**Repeat.** Daily, every weekday, weekly or monthly. Each day's occurrence is shown, reminded and ticked done on its own.
+
+**Settings** (per person): time format (12 / 24 h), default view, start of week, accent colour, and desktop / in-app notifications. The default reminder time stays manager-only.
+
+## Dec 3 (d): calendar redesign
+
+The calendar is redesigned to be calm and easy to skim. Everything else from Dec 3 (c) is unchanged.
+
+- **Layout.** A clean white header holds the date, ‹ Today ›, a Month / Week / Day switch and (for managers, the Developer and June John Cruz) whose calendar. A thin legend sits underneath.
+- **No add button.** Click any empty spot to add:
+  - In Week / Day, a half-hour slot shows "+ 10 AM" on hover; clicking it opens the pop-up for 10:00–10:30.
+  - In Month, click a day.
+  - Clicking a day number opens that day.
+- **Month view.** Days show the shift as a small pill, days off are softly striped, and today is a green circle. Items are coloured pills (with a 🔗 when they have a link); "+N more" opens the day.
+- **Week / Day view.** The shift is a soft green band, items are rounded cards, items outside the shift get an amber dashed outline, and a red line marks the current time. The Day view has a side panel with the shift, Reports to review and Plan for the day (links and subtasks clickable there).
+- **Add pop-up.** It contains:
+  - a big title field, ready to type;
+  - one row of type chips;
+  - date and time on one line, with All day;
+  - For: Me / Everyone (managers only);
+  - ⚡ Urgent and 🔔 reminder chips.
+
+  Links, subtasks and a note stay folded away behind small "🔗 Link", "☑️ Subtasks" and "📝 Note" buttons until needed. Picking a type or adding a link keeps what was typed.
+- **Times.** Moving the start time moves the end with it. An end earlier than the start counts as running past midnight.
+
+## Dec 3 (c): calendar and manager planner, schedule access, reminders, quiet managers, no white screen
+
+**Calendar.** The 📅 icon left of the gear opens a whole-page calendar with Monthly, Weekly and Daily views.
+
+- Each day shows the person's shift, and items outside the shift get a dashed outline.
+- Item types: meeting, task, report to review, team activity, reminder, other.
+- Each item can have links, plus subtasks that can have their own links. The links are clickable on the calendar and in the day view.
+- An item can be marked ⚡ Urgent when it cannot move to another day.
+
+Who can do what:
+
+- **Everyone** can add their own items.
+- **Managers, the Developer and June John Cruz** can also plan on another person's calendar, and can plot an **activity for everyone**.
+
+Before an item starts, an important pop-up appears: 5 minutes before by default (Settings › Alerts), or the item's own setting. A manager's welcome page shows **today's planner**. Calendar items save live; subtasks ticked on two screens at once are merged.
+
+**Shift Schedule.**
+
+- A day with OT keeps its normal size and gets a small corner marker. Hovering or tapping it shows the plotted OT (type, time, reason).
+- People plot OT on their **own** row only; other rows are view only.
+- **Managers, the Developer and June John Cruz** can plot for anyone, change shifts, and manage names, roles, upload, export and add.
+
+**Recurring Admin Tasks** can have a reminder: a time, plus the weekday (weekly) or day of the month (monthly). The owner gets a pop-up when it is due and not yet done for that period.
+
+**Managers** no longer get every case alert. They only get alerts addressed to them by name, their calendar, team activities and announcements marked **⭐ Important** (new tick box on announcements).
+
+**Profiles.** Each person is set as an **Incident Manager** or a **Vendor Manager**. Vendor Managers are not dealt incident cases by the round robin.
+
+**Cases & tasks.** One **+ Add Task** sits above the three joined tabs.
+
+**No white screen.**
+
+- The app's frame keeps the same key, so Streamlit never rebuilds it.
+- The page paints the app's background at once while loading.
+- A newer version is loaded only while the tab is hidden, or after 10 minutes without use with nothing open or being typed. Nothing reloads in front of the person.
+
+## Dec 3 (b): tabs in the case table, OT plotting fixed, OT types, OT in the round robin
+
+**Tabs.** The case table has three tabs: **Incident Cases**, **PET Audits** and **Admin Tasks**. Each tab shows only its own items, with Open / Completed / All filters. The search box and "My Tasks" work on every tab. The separate Tasks card and its "+ PET Audit" button are gone; everything is added with **+ Add Task**.
+
+**Closing on add.**
+- A PET Audit window closes as soon as the audit is added.
+- An IM Task (Aruba or Juniper) closes the form when added. A pop-up shows who the case was assigned to, or that it is waiting in the Queue, with an **Open case** button.
+
+**Admin Task duration** can be:
+- **Hours**: 1 point per hour, ½ hour minimum.
+- **Days**: 4 points per day.
+- **Weeks**: 15 points per week.
+- **Months**: 50 points per month.
+- **Recurring**: daily, weekly or monthly, with hours each time. The subtasks start fresh every period, and each completed period counts.
+
+All point values can be changed in **Settings › Timezone & Data**.
+
+**OT plotting fixed.** The **Plot OT** and **Save OT** buttons were invisible: their purple colour was missing from the page's prebuilt stylesheet, so they showed as white text on white. Agents also could not click the schedule at all, because it was rendered with `pointer-events-none` for non-leads.
+
+**Who can do what on the schedule.**
+- Everyone signed in can click any day, plot or remove OT with a reason, and change that day's shift in the pop-up.
+- Names, roles, upload, template, export, adding and removing people are only for the **IM Manager, Developer and June John Cruz**.
+
+**OT type.** Every OT block is labelled on the tiles, on the schedule (⏱ PRE / POST / FAR), in the OT report and in the Excel file (an OT Type column plus hours per type):
+- **Pre-shift**: ends within 1 hour before a shift.
+- **Post-shift**: starts within 1 hour after a shift ends.
+- **Far from shift**: anything else, including a day off.
+
+**OT in the round robin.** A person on OT who is signed in can be dealt cases by the round robin. Their cases are not handed over during the OT; the end-of-shift Unavailable status is lifted while the OT runs, and auto sign-out waits until the OT is over. When the OT ends, the usual end-of-shift hand-over applies.
+
+**Log-in.** A sign-in during pre-shift OT counts as the log-in of the shift that follows, even when the OT starts more than 2 hours before the shift.
+
+## Dec 3: Add Task (IM Task · PET Audit · Admin), Juniper, OT calendar, scorecard, attendance
+
+**+ Add Task** opens a chooser:
+
+- **IM Task** (team leads) opens the case form with two case types.
+  - **Aruba** is the current entry, with the SFDC Case ID (stored as Foundation).
+  - **Juniper** asks for the Juniper Case #, Task # and Priority / Severity. The case starts at **PSE/JTAC**, and its next and last station is **FULFILLMENT**. Juniper has its own SLA table in **Settings › Stations & SLA**.
+- **PET Audit** records:
+  - the PET reference;
+  - Dispatch Template Complete (Y/N);
+  - the Maintenance Window (start; end only if available);
+  - Lift Order date/time and Part Delivery ETA;
+  - the Vendor, picked from the list uploaded in **Settings › Timezone & Data**, next to the account list;
+  - Work Order Hold request date/time;
+  - the Work Order Hold reason (SC / FE / STORE / MW), plus a note.
+- **Admin Task** has a name, owner, duration, status and a checklist of subtasks. The progress bar follows the ticks, and the task completes when every subtask is done.
+
+Open and completed tasks are listed on the dashboard's **Tasks** card. Tasks save live: two screens editing the same task keep each other's subtasks and ticks.
+
+**Productivity.** A case counts once per day it was updated. A completed PET Audit adds **1 point**. A completed Admin Task adds **1 point per hour** of its duration (½ hour minimum). Both values can be changed in **Settings › Timezone & Data**. Follow-through still uses cases only.
+
+**OT calendar.** Click any day on the Shift Schedule to see that person's day in 30-minute tiles (shift hours marked).
+
+- Pick the free tiles, then add a reason. Neighbouring tiles become one OT block.
+- Plotted OT shows on the schedule as **⏱ OT**.
+- Leads can also change the shift for the day there.
+- **Reports › 🕒 OT report** lists OT by person and every block. Its formatted Excel has two sheets: *OT Summary* (with a chart) and *OT Details*.
+
+OT is informational: it does not change who gets cases.
+
+**Scorecard.** New KPI *Station SLA met*: hand-offs on time ÷ hand-offs. Weights:
+
+| KPI | Weight |
+|---|---|
+| Follow-through | 20 |
+| Due misses | 15 |
+| Time to acknowledge | 10 |
+| Productivity | 20 |
+| Open reminders | 10 |
+| Station SLA met | 10 |
+| Attendance | 15 |
+
+A KPI with no data shares its weight with the others. Each card shows the task points and OT hours.
+
+**Attendance.** Screens left open on an older version never ran the earlier fixes. Now:
+
+- Every open page reloads itself, at a quiet moment, when a new version is deployed.
+- The log-in of the shift is saved by the server in the same write as the sign-in, so it cannot be lost.
+
+**Saving.** A save can be replaced by the next message before the server reads it. It is now sent again within about a second, where before it waited 10 seconds. The server never applies the same save twice.
+
+Case Details (CE, parts, MW) stay optional to close and are still shown and editable on cases linked to PET.
+
 ## Dec 1: Aruba and AT&T removed as case types
 
 The add-case form no longer offers Aruba or AT&T: a new case is entered with its **SFDC Case ID** (Foundation). The
