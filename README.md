@@ -171,6 +171,20 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 7 (b): smaller project title, readable header, clickable report charts
+
+- **Project title:** 26 px instead of 38 px, at most two lines. The full name shows on hover. The folder icon is smaller to match.
+- **Calendar header:** the page title and the breadcrumb (Projects › project name) now sit on a frosted white panel, so they stay readable on any wallpaper or skin. A long project name in the breadcrumb is shortened with "…", with the full name on hover.
+- **Clickable report charts:** on every Reports tab (Overview, Project, Task, Activity, Timeline & Milestone), these now open a details list:
+  - donut slices and their legend rows;
+  - the bars of the completion trends;
+  - the completion-rate points.
+- **The details list:**
+  - It shows what the chart part counts: projects, tasks, activities or milestones, each with dates, owner or project, and status.
+  - Clicking a line opens that item.
+  - Close it with × or by clicking outside.
+- **Tests:** new `tests/dec7b.js`.
+
 ## Dec 7 (a): tidier calendar views, assigned-only Focus, manager schedule, Excel import, stability
 
 **Calendar**
