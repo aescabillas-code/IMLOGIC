@@ -1,5 +1,5 @@
-# IM•LOGIC — Incident Management • L.O.G.I.C.
-**Live Operations & Guided Incident Center** · Streamlit + MongoDB Atlas (single Python file)
+# IVM•LOGIC — Incident & Vendor Management • L.O.G.I.C.
+**Live Operations, Governance, Incidents & Calendar** · Streamlit + MongoDB Atlas (single Python file)
 
 IM•LOGIC is the PET Station app (case entry, auto-assignment, checklists, reminders, shift schedule, hand-overs,
 reports, profiles, theme) turned into a **multi-station** incident tool, with the station / SLA behaviour and alerts of OVR-VW.
@@ -170,6 +170,159 @@ The PET team photos are gone. The login page shows a neutral IM•LOGIC picture 
 position, so claiming a seat, passwords, sign-up and email sign-in work exactly as before. The IM Manager, June John
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
+
+## Dec 6 (g): white screen, lost saves, slow start-up, clean-up
+
+**White screen (the app frame being rebuilt)**
+- Every reply to the browser is checked before it is drawn (`json_safe` in `streamlit_app.py`). A value Streamlit could not turn into JSON (a database date or id, a NaN) made the run fail. Streamlit then put an error box where the app was and rebuilt the frame on the next run: a white screen, a reload, and the answers in that reply never arrived. Normal replies pass through unchanged.
+- The theme style sheet is rewritten only when the theme really changed. Re-applying the same theme (every time the shared theme arrived) restyled the whole page and made an image skin decode again (a flash).
+
+**Data not saved / not live (reminders, history, attendance log-ins)**
+- Reproduced with `tests/live_stress.js`: an agent sets 10 reminders, then the frame reloads 150 ms later (as in a white screen). Before this fix all 10 reminders were lost: a case change waits 0.25 s, and behind an earlier save of the same case, before it is sent. Now, when the page is closed or reloaded (also when Streamlit rebuilds the frame), every case with unsent changes is sent at once: what differs from the database copy, with list fields carrying their base so the server merges them. The request goes into the outbox, which the next page sends again.
+- The outbox now also keeps and re-sends sign-ins (`avail`, which carries the shift's log-in) for 12 hours. A case change made only of merged list fields (checklist items with their reminders, orders, ...) is kept for 7 days through an outage. Before, sign-ins were never re-sent, and reminder changes were dropped after 2 minutes (after a reload) or 15 minutes (offline). A late copy cannot overwrite anything newer: the server keeps every sign-in time and the first log-in, and merges list fields. Settings (shift schedule) are still never replayed, and other case fields still only for 2 minutes. Test: `tests/shim_outbox_keep.js`.
+- Measured on the test host with a 250 ms connection: 10 reminders and 20 history lines from one agent reach the manager's screen in about 1 s; a status change in about 1 s.
+
+**Slow start-up**
+- The login page no longer waits up to 8 s for the server's first answer (Dec 6 e); at most 1.2 s. The built-in picture is the team picture and old placeholder layouts are never used, so nothing old can show. Test: `tests/live_slow_start.js` (login page in about 1.3 s with a server that answers after 2.5 s).
+- The copy of the data kept by the browser for an instant start is saved 2 s after the server's data arrives. Before, it was saved 20 s after a change or when the page closed, which often did not finish, so a quick refresh had no copy. It is now used up to 3 days old (was 12 hours, so every first opening of the day waited). It is replaced as soon as the server answers, and nothing moves on its own until then. Where IndexedDB is blocked inside the frame, the copy is kept as text when it fits. A second visit with a slow server now starts in about 0.3 s instead of 2.6 s.
+- Server: the first answer of a new session reads the collections that changed at the same time (a few threads) instead of one after another, and the list of collections is kept for a minute. Test: `tests/test_dec6g.py`.
+- The in-memory store (local runs and tests) now leaves attendance out of the first answer and limits big collections, exactly like the MongoDB store, so tests check what production does.
+
+**Clean-up**
+- Removed functions nothing calls (`sSet`, `setUser`, `prodCredsOf`), the unused `in_fragment` parameter, a stale comment in `shim.js`, the unused `assets/` folder, and the old view-switch styles.
+- The feature checks now use their own small helpers instead of those functions.
+- Tests that only failed late in the day now account for the time: a shift running past midnight (`dec3c.js`), and activities of today already over (`dec3c.js`, `dec6.js`).
+
+## Dec 6 (f): IVM•LOGIC, with the team picture as the login page
+
+- **Name:** the app is now **IVM•LOGIC**, Incident & Vendor Management • Live Operations, Governance, Incidents & Calendar. That covers the header, the browser tab, the welcome page and every message, the Streamlit page title, and the IVM•LOGIC ⇄ PET messages. File names (`web/im_logic.html`, `streamlit_app.py`) and the PET bridge's install marker are unchanged, so deployments and an already-patched PET Station keep working.
+- **Login page picture:** the uploaded IVM•LOGIC team pictures replace the placeholder seat picture: web (1670×941) and phone (941×1672), built into the page as WebP. Each of the 15 people has a clickable face (`f1`–`f15`) on both pictures. Like the old pictures, the server serves them as separate cached image files.
+- **Profiles kept:** names, passwords, accounts, roles and access are unchanged. The old placeholder faces matched no one, so each person clicks their own face once ("Whose face is this?", pick your name) to link it. That face becomes their profile picture. No face is fixed to a manager any more; managers claim their own face too and keep their manager access.
+- **Old face placeholders:** a login layout saved on the earlier built-in placeholder picture (in the database or in a browser's copy) is no longer used, so its old face areas never come back. Layouts made on the new built-in picture are marked as such, and uploaded DIY pictures are not affected. Together with Dec 6 (e), nothing old shows before the current picture. Test: `tests/live_login_fresh.js`.
+- Tests updated: `feature_checks.js` (login faces, built-in picture, DIY editor, seasonal picture), `dec6d.js`, `live_login_fresh.js`.
+
+## Dec 6 (e): login picture shows at once, font picker back, welcome wallpaper, calendar cursive lines, Calendar Settings header
+
+- **Login page:** the face picture and its faces are back (the *Select your profile* button from Dec 6 (d) is removed). The picture now stays hidden, with a small spinner, until the current login setting is known from the server and its picture has loaded. So neither the built-in face placeholders nor the copy kept from an earlier visit flash first; the current picture appears straight away. Local mode shows it at once; if the server is slow, whatever is there shows after 8 s. Test: `tests/live_login_fresh.js`, which fails on the Dec 6 (d) build.
+- **Theme › Font:** the font picker is back, with 26 fonts in four groups:
+  - **Clean:** Inter (default), System, Poppins, Nunito, Montserrat, Quicksand.
+  - **Classic:** Arial, Verdana, Trebuchet, Georgia, Monospace.
+  - **Fun:** Fredoka, Baloo 2, Comic Neue, Gloria Hallelujah, Permanent Marker, Lobster, Bubblegum Sans.
+  - **Cursive & handwritten:** Patrick Hand, Indie Flower, Caveat, Kalam, Dancing Script, Pacifico, Satisfy, Great Vibes.
+  - A Google font is loaded only when it is picked. The single text size and the Size slider stay. The calendar keeps Inter, as before.
+- **Theme › Welcome page wallpaper:** upload a picture for the welcome page shown after signing in. You can preview it, remove it, and share it with *Apply to everyone*. Without one, the welcome page uses the theme colours or image skin.
+- **Calendar cursive lines:** the bottom-left line ("Small steps make big progress." / "Stay Organized!") and the footer ("You've Got This!", the Focus signature and similar) use their original cursive font and size again.
+- **Calendar › Settings:** same header as the other pages (title, search, the glass name drop-down for managers and the Developer, Home). The Month / Week / Day / Agenda switch and the date arrows above it are removed, along with their unused styles.
+
+## Dec 6 (d): sign-in by name, calendar shows the Shift Schedule, Vendor Manager role, Add Case for everyone, Inter
+
+- **Login page:** the face placeholders (copied from PET) are gone from the built-in picture. A glass **👤 Select your profile** button lists the names on the shift schedule (with a search). Picking a name works like clicking a face did: password if one is set, otherwise the offer to set one. *Sign in with HPE email* and *Sign up* are unchanged. A picture made in *Login page (DIY)* keeps its own face boxes.
+- **Calendar header:** the profile picture beside Home is removed. The name drop-down (managers, the Developer) is now a frosted-glass button that opens a glass list of names (with a search when the list is long).
+- **Calendar = Shift Schedule:** every view shows each day's entry from the Shift Schedule, coloured like the schedule (morning / afternoon / night shift, **OFF**, **PTO**, **Absent**):
+  - **Monthly:** next to the date.
+  - **Weekly:** under each day.
+  - **Daily:** in the header.
+  - **Agenda:** in each day's row.
+  - Days off are shaded. This works on everyone's calendar (a manager looking at someone else's sees that person's schedule).
+  - Managers not on the Shift Schedule set their own in **Calendar › Settings › My weekly schedule**.
+- **Vendor Manager role** on the Shift Schedule (Role column; also read from an uploaded file):
+  - On the schedule like everyone else.
+  - Never dealt cases (not in the round robin, cover or hand-overs); the Cases column shows —.
+  - Same access as an Incident Manager.
+- **Shift Schedule:**
+  - Clicking a day no longer opens the day pop-up. Managers type the shift straight into the day; others see it read-only.
+  - The OT marker and the OT details on hover are removed. The day schedule (30-minute tiles), OT and log-ins are in the Calendar (✎ Edit shift, Plot OT).
+- **Add New Case:** everyone can add a case (+ Add Task › IM Task), not only a manager or the IM POC.
+- **Font:** Inter everywhere. All text is one size (13 px at 100 %); headers and sub-headers keep their sizes. *Settings › Theme* keeps the **Text size** slider (it scales everything); the font picker is removed.
+- Tests: `tests/dec6d.js` (new). Updated for the changes: `dec3b.js`, `dec3c.js`, `tasks_ot.js`, `feature_checks.js`, `shim_integration.js`, `live_dec3b.js` (with an agent adding a case live), `live_tasks_ot.js`.
+
+## Dec 6 (c): add a non-project task by clicking the calendar
+
+- Click any time tile (Weekly / Daily) or day (Monthly / Agenda) to open **Add Non-Project Task** for that date and time, with the name box ready. Type a name and press **Save Task** — the task appears in that tile.
+- Hovering a tile shows "+ Add task · <time>".
+- Outside the shift (agents and the Developer), the same pop-up as OT filing offers **Plot OT**, **Add Non-Project Task** or **Task with OT**. The OT form's back button now says "Back to the task form".
+
+## Dec 6 (b): tasks instead of events; project page actions; Edit Project; Timeline report; Excel / PDF / PowerPoint export
+
+- **No more events — only tasks.** "+ Add" opens **Add Non-Project Task**:
+  - **Task Details:** name, Category (Non-Project / Project + project), Task Type, description (500 characters).
+  - **Schedule:** date, start / end time, duration, All Day, Outside-your-shift note, Urgent.
+  - **Repeat:** every N days / weeks / months / years, weekdays, ends Never / On / After N, with a summary.
+  - **Assignment** (owners, or Everyone) and **Priority**.
+  - **Additional Options:**
+    - **Reminder** per task (desktop and in-app pop-up).
+    - **Tags.**
+    - **Meeting link** (URL), which shows as a Join button.
+  - Older events still open and save as tasks.
+- **Tasks and Reminders tabs removed.** The menu is Calendar, Projects, Reports and Settings.
+- **Project page tabs:** Overview, Plan & Schedule, Work Breakdown, Team, Attachments, Notes and History, plus an **Active Project** switch (off = Inactive and hidden from the calendar).
+- **Plan & Schedule:**
+  - Original vs Current Target with ↻ (click for the **Target Date History**); delayed bars are hatched to the new target with ⚠.
+  - **Revised Dates** tile and filter.
+  - Add Task / Add Subtask, **Auto Schedule**, **Set Dependency** (FS / SS / FF / SF; loops refused).
+  - Row ⋯ menu offers **Complete Task** (completion date and notes) and **Adjust Target Date – Delay** (reason and remarks). An adjustment moves dependent items too.
+- **Team** (add / remove members), **Attachments** (links, files up to 400 KB), **Notes**, and a **History** of every change.
+- **Edit Project** is a page: details, team and the whole plan (status, dates, owners, delete). Nothing is saved until **Save Changes**; **Cancel** discards everything.
+- **Reports ▸ Timeline & Milestone:**
+  - KPIs.
+  - Gantt in Week / Month / Quarter view.
+  - Milestone status donut.
+  - Milestone Details.
+  - Schedule Performance.
+  - Milestone filter.
+- **Export menu:**
+  - **Excel** workbook with Project & Milestone Report, Project Summary, Task Report, Activity Report, Timeline (Gantt) and Raw Data, including charts, progress bars and filters.
+  - **PDF** (one landscape page per part).
+  - **PowerPoint** (one slide per part).
+  - **CSV**.
+  - **Print Report**.
+  - Excel and PowerPoint load their library from cdnjs the first time.
+- Tests: `tests/dec6b.js` (local); `tests/live_dec3b.js` updated for the task form and Edit Project page.
+
+## Dec 6: Calendar, Projects and Reports redone from the mock-ups; PET Audit "At Risk" filter
+
+- **Calendar** (All Activities, Project & Non-Project):
+  - **Monthly / Weekly / Daily / Agenda**, ‹ date ›, Today and **Filters** (categories, show completed, show shift hours, Reset).
+  - Every activity has a type and icon:
+    - **Project** (green flag): linked to a project, or a project's task, subtask or milestone.
+    - **Meeting** (purple people), **Break** (pink fork and knife), **Overtime** (clock) and other **Non-Project** work (blue calendar).
+  - **Weekly** shows the week number and Total / Project / Non-Project counts, with today's column outlined in green. **Daily** has Time / Scheduled Activities with a bar and badge per activity.
+  - **Agenda** covers 7 days. Each day opens and closes and shows its date badge and "N Activities".
+  - **Show in Calendar:** Project Activities, Non-Project Activities, Meetings, Milestones and Tasks (kept in this browser).
+  - **Right side:**
+    - **Focus for Today:** tick items off; **Today's Progress** updates as you go.
+    - **Upcoming Activities:** Today / Tomorrow / This Week, with View All opening the Agenda.
+    - **Activity Legend.**
+  - Clicking a time or a day still adds (with the same OT / event chooser), and items outside the shift are still marked. Project tasks run from their start to their target date (a span). The project itself is no longer an item on the calendar.
+  - The round home button closes the calendar.
+- **Projects:**
+  - KPI tiles: Total, In Progress, Completed, At Risk and On Hold (click to filter).
+  - Tabs: **Project List**, **Timeline (Gantt)** (quarters and months, completed and remaining, milestones, Today line, legend) and **Milestones** (with its own KPIs).
+  - Status / Project Type / Owner / Date Range filters, Reset, search, and 10 per page.
+  - A **project page** has:
+    - A breadcrumb, code and type, Edit / Export / ⋯, dates, members, owner and Overall Progress.
+    - A milestone stepper marked "Current".
+    - **Plan & Schedule:** the table plus a Gantt with dependency arrows and a Today line.
+    - **Work Breakdown:** the WBS with Expand / Collapse All and Export WBS (CSV).
+    - **Project Details**, Team, Milestones, Recent Activity, WBS Summary and Progress.
+  - ⋯ offers Set status, Duplicate, Save as template, Delete and Export.
+- **Create Project** is a 3-step wizard:
+  1. **Project Details:** name, type, description, dates, priority, status, scope, deliverables, owner and team. A template can be the starting point.
+  2. **Plan & Schedule:** **Add Work Item** adds milestones › tasks › subtasks, each with owners, start and target dates, a description, a milestone type and a dependency (FS / SS / FF / SF). The plan shows as a Gantt or a List.
+  3. **Team & Review:** owner, team, roles, reviewers, approver, notes and settings (Include in Calendar, Enable Notifications, Set as Template), next to a live Project Summary.
+  - **Save as Draft** keeps the project in your list only (not on the calendar).
+  - **Create Project** shows a success card with View Project / Go to Projects.
+  - **Edit** reopens the wizard. Only the items that changed get a new time stamp, so everyone else's ticks are kept when the server merges.
+- **Reports** (new side-menu item) offers:
+  - **Overview**, **Project Reports**, **Task Reports**, **Activity Reports** and **Timeline & Milestone**: KPI tiles, donuts, weekly completion trends, details tables and summaries.
+  - Filters (Date Range, Project, Activity / Task Type, Owner, Status) that apply with **Apply**.
+  - **Export**, which downloads the current tab's details as CSV.
+- **PET Audits:** a new **⚠ At Risk** filter next to Open / Completed / All lists the open audits marked At risk (the red ones).
+- Ticking a task, subtask or milestone records the time and adds a line to the project's Recent Activity.
+- Removed:
+  - The old "Track as a project" box in the event form.
+  - The old project tracker page and its calendar.
+  - The old calendar time grid and right-hand panels.
 
 ## Dec 4 (d): no Gantt in the Calendar tab, simpler repeat, smaller pop-ups, PET Audit keeps its place
 

@@ -1,4 +1,4 @@
-"""IM•LOGIC ⇄ PET Station bridge — a recorded message thread for every linked case.
+"""IVM•LOGIC ⇄ PET Station bridge — a recorded message thread for every linked case.
 
 The SAME file is used by both apps (copy it unchanged into the PET Station repo). The thread lives in the PET database,
 which both apps can reach (same MongoDB account), so nothing new needs to be configured for PET:

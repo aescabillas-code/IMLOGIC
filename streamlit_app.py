@@ -1,4 +1,4 @@
-"""IM•LOGIC (Incident Management • Live Operations & Guided Incident Center): Streamlit + MongoDB (Atlas) in a single Python file.
+"""IVM•LOGIC (Incident & Vendor Management • Live Operations, Governance, Incidents & Calendar): Streamlit + MongoDB (Atlas) in a single Python file.
 
 Built on the PET Station engine (PAT) with the multi-station SLA behaviour of OVR-VW.
 
@@ -331,15 +331,20 @@ class MemStore:
         with self.lock:
             out = {}
             for c, docs in self.docs.items():
+                if c.startswith("_") or c in NO_MIRROR:     # same as MongoStore: attendance is always read from the server
+                    continue
                 items = list(docs.items())
                 top = BOOT_TOP.get(c)
                 if top and len(items) > top:
                     items = sorted(items, key=lambda kv: (kv[1].get("ts") or 0) if isinstance(kv[1].get("ts"), (int, float)) else 0, reverse=True)[:top]
+                elif len(items) > BOOT_LIMIT:
+                    items = items[:BOOT_LIMIT]
                 out[c] = {"version": self.version(c), "docs": {i: {k: v for k, v in d.items() if k != "_updated"} for i, d in items}}
                 if top and len(docs) > top:
                     out[c]["top"] = {"ob": "ts", "n": top}
+                elif len(docs) > BOOT_LIMIT:
+                    out[c]["partial"] = True
             return out
-
 
     def snapshot_one(self, c: str) -> Dict[str, Any]:
         """One collection, in the same shape as snapshot(): sent to browsers that hold an older version of it."""
@@ -390,6 +395,7 @@ class MongoStore(MemStore):
         self._reads: Dict[Any, Tuple[int, Any]] = {}
         self._snap: Optional[Tuple[Any, Any]] = None
         self.changes: Dict[str, Any] = {}        # collection -> recent (version, document id) changes made through this app
+        self._colls: Optional[Tuple[float, List[str]]] = None
         self._first_ping()
         self._keepalive = threading.Thread(target=self._keepalive_loop, name="pet-mongo-keepalive", daemon=True)
         self._keepalive.start()
@@ -511,6 +517,8 @@ class MongoStore(MemStore):
                 self._vers[c] = max(nv, self._vers.get(c, 0) + 1)
             if r and "v" in r:
                 self._log_change(c, int(r["v"]), i)
+            if self._colls is not None and c not in self._colls[1]:
+                self._colls = (self._colls[0], self._colls[1] + [c])
             for k in [k for k in self._reads if k[1] == c]:
                 self._reads.pop(k, None)
             self._snap = None
@@ -620,6 +628,16 @@ class MongoStore(MemStore):
         docs = self._cached(("snap", c), load)
         return {"version": v, "docs": dict(docs)}
 
+    def _names(self) -> List[str]:
+        """The database's collections, re-read at most once a minute (a write through this app adds a new one at once)."""
+        with self.lock:
+            if self._colls is not None and time.monotonic() - self._colls[0] < 60:
+                return list(self._colls[1])
+        names = self._run(lambda: self.db.list_collection_names())
+        with self.lock:
+            self._colls = (time.monotonic(), list(names))
+        return list(names)
+
     def snapshot(self):
         vers = self.versions()                      # versions first: a newer document only causes one extra refresh
         key = tuple(sorted(vers.items()))
@@ -628,7 +646,7 @@ class MongoStore(MemStore):
                 return self._snap[1]                # nothing changed since the last page load: no database round trips
         # Faster opening (Nov 18): each collection is cached by its own change counter, so only the collections that
         # changed are read again (in parallel), not all of them.
-        names = [n for n in self._run(lambda: self.db.list_collection_names()) if not n.startswith("_") and n not in NO_MIRROR]
+        names = [n for n in self._names() if not n.startswith("_") and n not in NO_MIRROR]
 
         def one(name):
             top = BOOT_TOP.get(name)
@@ -643,7 +661,14 @@ class MongoStore(MemStore):
             elif len(docs) >= BOOT_LIMIT:
                 o["partial"] = True                 # too big to mirror: the browser asks the server for this one
             return name, o
-        out = dict(one(n) for n in names)          # Nov 19: one after another (no extra threads); unchanged collections come from memory
+        # Dec 6 (g): faster opening. Collections that changed since the last page load are read at the same time (a few
+        # threads), not one after another: one database round trip instead of one per collection.
+        stale = [n for n in names if (self._reads.get(("boot", n)) or (None,))[0] != int(vers.get(n, 0))]
+        if len(stale) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(6, len(stale))) as ex:
+                list(ex.map(one, stale))           # fills the cache; the loop below then reads from memory
+        out = dict(one(n) for n in names)
         with self.lock:
             if tuple(sorted((self._vers or {}).items())) == key:
                 self._snap = (key, out)
@@ -668,8 +693,8 @@ def make_store() -> Tuple[MemStore, Optional[str]]:
 
 
 # ============================================================================= PET Station lookup (read only)
-# IM•LOGIC can search the PET Station database (the PAT app) for a case and copy its information into an IM•LOGIC case.
-# PET_MONGODB_URI (default: the same connection string as IM•LOGIC), PET_MONGODB_PASSWORD (fills <db_password>; default
+# IVM•LOGIC can search the PET Station database (the PAT app) for a case and copy its information into an IVM•LOGIC case.
+# PET_MONGODB_URI (default: the same connection string as IVM•LOGIC), PET_MONGODB_PASSWORD (fills <db_password>; default
 # MONGODB_PASSWORD) and PET_MONGODB_DB (default "pet_station"). Only the "cases" collection is read; nothing is written.
 PET_FIELDS = ("caseType", "hp", "arubaNo", "attNo", "sfdc", "ritm", "sev", "cstatus", "model", "lift", "cable", "mw", "mwUp",
               "account", "store", "pOrd", "pDel", "ceArr", "csr", "recv", "orders", "revisit", "owner", "closed", "closedAt",
@@ -782,7 +807,7 @@ def pet_lookup(q: Any, coll: Any = None) -> Dict[str, Any]:
 
 def pet_sync(ids: Any, since: Any, coll: Any = None) -> Dict[str, Any]:
     """Linked PET cases saved in PET since `since` (all of them when since is 0). Every IM screen asks every few seconds,
-    so a change made in PET (maintenance window, CE arrival, status, checklist…) shows in IM•LOGIC on its own."""
+    so a change made in PET (maintenance window, CE arrival, status, checklist…) shows in IVM•LOGIC on its own."""
     ids = [str(i).strip()[:120] for i in (ids if isinstance(ids, list) else [])[:300] if str(i or "").strip()]
     if not ids:
         return {"items": [], "now": now_ms()}
@@ -1288,6 +1313,30 @@ class Bridge:
         return out
 
 
+def json_safe(v: Any) -> Any:
+    """Dec 6 (g): every reply can be sent to the browser. A value Streamlit cannot turn into JSON (a database date or id, a
+    NaN) made the run fail; Streamlit then put an error box where the app's frame was and rebuilt the frame on the next
+    run: a white screen, a reload, and the answers in that reply never arrived. Normal replies pass through unchanged."""
+    try:
+        json.dumps(v, allow_nan=False)
+        return v
+    except (TypeError, ValueError):
+        pass
+
+    def fix(x: Any) -> Any:
+        x = _plain(x)
+        if isinstance(x, dict):
+            return {str(k): fix(y) for k, y in x.items()}
+        if isinstance(x, list):
+            return [fix(y) for y in x]
+        if isinstance(x, float) and (x != x or x in (float("inf"), float("-inf"))):
+            return None
+        if x is None or isinstance(x, (str, int, float, bool)):
+            return x
+        return str(x)
+    return fix(v)
+
+
 def absorb(bridge: Bridge, prev: Optional[Dict[str, Any]], value: Optional[Dict[str, Any]],
            reply: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], bool]:
     """Process the component value of one script run. Returns (new prev, rerun needed to deliver results)."""
@@ -1344,7 +1393,7 @@ def main() -> None:
     import streamlit as st
     import streamlit.components.v1 as components
 
-    st.set_page_config(page_title="IM•LOGIC · Incident Management", page_icon="🛰️", layout="wide", initial_sidebar_state="collapsed")
+    st.set_page_config(page_title="IVM•LOGIC · Incident & Vendor Management", page_icon="🛰️", layout="wide", initial_sidebar_state="collapsed")
     st.markdown("""<style>
       #MainMenu, header[data-testid="stHeader"], footer {visibility: hidden; height: 0;}
       .block-container {padding: 0 !important; max-width: 100% !important;}
@@ -1374,7 +1423,7 @@ def main() -> None:
 
     app_password = os.environ.get("PET_APP_PASSWORD", "")
     if app_password and not st.session_state.get("pet_ok"):
-        st.markdown("### IM•LOGIC · Incident Management")
+        st.markdown("### IVM•LOGIC · Incident & Vendor Management")
         pw = st.text_input("Password", type="password")
         if pw and hmac.compare_digest(pw, app_password):
             st.session_state["pet_ok"] = True
@@ -1438,7 +1487,7 @@ def _ckey() -> str:
     return "pet_station"
 
 
-def _bridge_run(st, component, bridge: "Bridge", in_fragment: bool = True) -> None:
+def _bridge_run(st, component, bridge: "Bridge") -> None:
     prev = st.session_state.get("last_msg")
     # Speed: the message the browser just sent is already in the session state when this run starts. Handling it before
     # the page is drawn puts the answer into this same run (one run per request instead of two). If it is not there,
@@ -1461,6 +1510,7 @@ def _bridge_run(st, component, bridge: "Bridge", in_fragment: bool = True) -> No
                  "vers": None, "down": True, "synced": prev is not None, "res": {}}
     if isinstance(reply, dict):
         reply["build"] = BUILD
+    reply = json_safe(reply)
     value = component(reply=reply, key=_ckey(), default=None)
     try:
         prev, rerun = absorb(bridge, prev, value, reply)
