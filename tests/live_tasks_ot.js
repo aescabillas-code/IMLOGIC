@@ -51,8 +51,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const otN = await A.f.evaluate(() => window._otN);
   ms = await wait(B, n => OTS.length === n && OTS.some(o => o.mins === 30 && /Backlog cleanup/.test(o.reason || '')), otN);
   check('the OT shows on another screen within about a second', ms >= 0 && ms < 2500, ms);
-  const chip = await B.f.evaluate(() => { openSettings(); setTabTo('shift'); const c = [...document.querySelectorAll('#settings .sch-tile')].map(b => b.getAttribute('data-ot') || '').join('~'); const mk = !!document.querySelector('#settings .ot-mk'); closeSettings(); return mk && /(pre|post|far)\|[^|]+\|30m\|Backlog cleanup/.test(c); });
-  check('…and on its shift schedule', chip);
+  const chip = await B.f.evaluate(() => { const o = OTS.find(x => /Backlog cleanup/.test(x.reason || '')); calOpen(dkey(wall(new Date(+o.s))), o.n); calSec('cal'); calView('day'); const t = document.querySelector('#cal-modal .mc-main').innerText; calClose(); return /Backlog cleanup/.test(t); });
+  check('…and in its calendar (Dec 6 (d): OT details are in the Calendar, not on the Shift Schedule)', chip);
 
   // a reload keeps everything
   await B.p.reload(); await sleep(3500); B.f = B.p.frames().find(x => x.url().includes('/app'));

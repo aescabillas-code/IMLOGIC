@@ -51,13 +51,17 @@ const SH = process.env.SHOTS || '/home/claude/build';
   // ---------- OT: real clicks; Plot OT and Save OT are visible ----------
   await p.evaluate(() => { openSettings(); setTabTo('shift'); }); await p.waitForTimeout(300);
   const k = await p.evaluate(() => dkey(wall(simNow())));
-  await p.locator(`#settings .sch-tile[onclick="otOpen(1,'${k}')"]`).click();
+  // Dec 6 (d): a tile on the Shift Schedule opens no pop-up (a manager types the shift in it); the day schedule is in the Calendar (✎ Edit shift)
+  r = await p.evaluate(k => { const t = document.querySelector(`#settings input.sch-c[onchange="sSetD(1,'${k}',this.value)"]`); if (t) t.click(); return { input: !!t, pop: !!document.getElementById('ot-modal') && !document.getElementById('ot-modal').classList.contains('hidden'), btn: document.querySelectorAll('#settings button.sch-tile,#settings [onclick^="otOpen"]').length }; }, k);
+  ok(r.input && !r.pop && r.btn === 0, 'Dec 6 (d): clicking a day on the Shift Schedule opens no pop-up (the tile is a box to type the shift) ' + JSON.stringify(r));
+  await p.evaluate(k => { closeSettings(); calOpen(k, STAFF[1].name); calSec('cal'); calView('day'); }, k); await p.waitForTimeout(200);
+  await p.locator('#cal-modal .cv-she').click();
   await p.waitForTimeout(250);
   // Haina: shift starts in 8 h → a tile 30 min before her shift is pre-shift, right now is far from shift
   const plan = await p.evaluate(() => { const n = minOf(simNow()), st = ((n + 480) % 1440), pre = (st - 30 + 1440) % 1440, far = (Math.floor(n / 30) * 30 + 60) % 1440; return { pre: pre - pre % 30, far }; });
   // Dec 3 (g): the day pop-up only shows OT; it is plotted from the calendar (button in the pop-up), with real clicks
   r = await p.evaluate(() => ({ tog: document.querySelectorAll('#ot-card button[onclick^="otTog"]').length, b: [...document.querySelectorAll('#ot-card button')].map(x => x.textContent.trim()).filter(x => /Plot OT/.test(x)) }));
-  ok(r.tog === 0 && r.b.length === 1 && /Calendar/.test(r.b[0]), 'the Shift Schedule day pop-up is view only for OT, with a visible "Plot OT in the Calendar" button ' + JSON.stringify(r));
+  ok(r.tog === 0 && r.b.length === 1 && /Calendar/.test(r.b[0]), 'the day schedule (from the Calendar) is view only for OT, with a visible "Plot OT in the Calendar" button ' + JSON.stringify(r));
   await p.locator('#ot-card button:has-text("Plot OT in the Calendar")').click(); await p.waitForTimeout(250);
   const T = m => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
   r = await p.evaluate(() => ({ cal: !document.getElementById('cal-modal').classList.contains('hidden'), form: !!document.getElementById('cio-t1'), who: (document.getElementById('cio-n') || {}).value }));
@@ -78,11 +82,10 @@ const SH = process.env.SHOTS || '/home/claude/build';
   ok(r.labels.length >= 2 && r.labels.every(x => /^(PRE|POST)$/.test(x)), 'the Shift Schedule day pop-up shows the plotted tiles labelled PRE / POST (no FAR) ' + JSON.stringify(r.labels));
   await p.screenshot({ path: SH + '/u4_ot_day.png' });
   await p.evaluate(() => otClose()); await p.waitForTimeout(150);
-  r = await p.evaluate(() => { const tiles = [...document.querySelectorAll('#settings .sch-tile')], t = tiles.find(b => b.querySelector('.ot-mk')), plain = tiles.find(b => !b.querySelector('.ot-mk') && b.closest('tr') === (t && t.closest('tr'))); if (t) t.scrollIntoView({ block: 'center', inline: 'center' }); return t ? { h: Math.round(t.getBoundingClientRect().height), h0: plain ? Math.round(plain.getBoundingClientRect().height) : -1, chip: !!document.querySelector('#settings .ot-chip') } : null; });
-  ok(r && r.h === r.h0 && !r.chip, 'Dec 3 (c): the OT day keeps the same tile size as the others (only a corner marker) ' + JSON.stringify(r));
-  await p.locator('#settings .sch-tile:has(.ot-mk)').first().hover(); await p.waitForTimeout(250);
-  r = await p.evaluate(() => { const d = document.getElementById('ot-tip'); return d && getComputedStyle(d).display !== 'none' ? d.innerText : ''; });
-  ok(/Pre-shift/.test(r) && !/Far from shift/.test(r) && /Backlog/.test(r) && /Escalation coverage/.test(r), 'hovering the day shows the plotted OT with type, time and reason ' + JSON.stringify(r));
+  // Dec 6 (d): the Shift Schedule shows no OT details (no marker, no hover box); the OT is in the Calendar
+  r = await p.evaluate(k => { openSettings(); setTabTo('shift'); const own = !!document.querySelector('#settings .ot-mk,#settings [data-ot]'); closeSettings(); calOpen(k, 'Haina Azuela'); calSec('cal'); calView('day'); const t = document.querySelector('#cal-modal .mc-main').innerText; return { own, cal: /Backlog/.test(t) && /Escalation coverage/.test(t) }; }, k);
+  ok(!r.own && r.cal, 'Dec 6 (d): no OT details on the Shift Schedule; the plotted OT (with its reason) is in the Calendar ' + JSON.stringify(r));
+  await p.evaluate(() => { calClose(); openSettings(); setTabTo('shift'); }); await p.waitForTimeout(200);
   await p.screenshot({ path: SH + '/u5_schedule_types.png' });
   r = await p.evaluate(() => { const P = pers('Karen Sabile'), k = dkey(wall(simNow())), sl = slotOf(P, wall(simNow())); return { post: otKindCalc(P, k, sl.b, sl.b + 30), post2: otKindCalc(P, k, sl.b + 30, sl.b + 60), pre: otKindCalc(P, k, sl.a - 60, sl.a), far: otKindCalc(P, k, sl.b + 120, sl.b + 150) }; });
   ok(r.post === 'post' && r.post2 === 'post' && r.pre === 'pre' && r.far === 'post', 'types: after the shift = post-shift, before it = pre-shift (by the nearest shift; no far from shift) ' + JSON.stringify(r));

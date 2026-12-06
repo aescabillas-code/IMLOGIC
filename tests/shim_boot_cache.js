@@ -36,5 +36,8 @@ function browser(ls, server, delay) {
   ok(seen[seen.length - 1] === 'A:New,B:Bee,C:Cee', 'the server\'s copy replaces it as soon as it arrives (' + seen[seen.length - 1] + ')');
   ok(A.__petCacheOnly === false, 'live again');
   ok(!seen.some(x => x === ''), 'never an empty list in between');
+  await sleep(1000);
+  let kept = null; try { kept = JSON.parse(ls.pet_boot_cache); } catch (e) {}
+  ok(kept && kept.vers.cases === 6 && kept.boot.cases.docs.C, 'Dec 6 (g): a fresh copy is kept within seconds; without IndexedDB (blocked in some frames) it is kept as text ' + JSON.stringify(kept && kept.vers));
   console.log(fails ? 'RESULT: FAIL (' + fails + ')' : 'RESULT: PASS'); process.exit(fails ? 1 : 0);
 })();
