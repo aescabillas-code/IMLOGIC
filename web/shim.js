@@ -56,13 +56,17 @@
       var sig = JSON.stringify(VERS); if (sig === cacheSig) return; cacheSig = sig;   // only when something changed
       var keep = {};
       Object.keys(BOOT).forEach(function (c) { var b = BOOT[c]; if (b && !b.partial && b.docs && c.charAt(0) !== '_' && !/^assets/.test(c)) keep[c] = b; });
-      idbPut('boot', { at: Date.now(), vers: VERS, boot: keep });
-      try { localStorage.removeItem(BCACHE); } catch (e) {}                       // the old text copy is no longer used
+      var bc = { at: Date.now(), vers: VERS, boot: keep };
+      /* Dec 6 (g): where IndexedDB is blocked (some browsers, in an embedded frame), the copy is kept as text when it fits */
+      idbPut('boot', bc).then(function (ok) { try { if (ok) { localStorage.removeItem(BCACHE); return; } var t = JSON.stringify(bc); if (t.length < 2500000) localStorage.setItem(BCACHE, t); } catch (e) {} });
     } catch (e) {}
   }
-  function cacheSoon() { if (cacheT) return; cacheT = setTimeout(function () { cacheT = null; cacheSave(); }, 20000); }
-  function cacheUse(bc) { if (!BOOT_OK && bc && bc.boot && bc.vers && Date.now() - (bc.at || 0) < 12 * 3600000) { BOOT = bc.boot; BOOT_OK = true; CACHED = true; VERS = bc.vers; window.__petCacheOnly = true; return true; } return false; }
-  try { cacheUse(JSON.parse(localStorage.getItem(BCACHE) || 'null')); } catch (e) {}   // an older text copy, if there is one
+  /* Dec 6 (g): the first copy is kept 2 s after the server's data arrives (was: 20 s after a change, or when the page closed,
+   * which often did not finish), so a quick refresh already starts from it */
+  var cacheFirst = true;
+  function cacheSoon() { if (cacheT) return; var d = cacheFirst ? 2000 : 20000; cacheFirst = false; cacheT = setTimeout(function () { cacheT = null; cacheSave(); }, d); }
+  function cacheUse(bc) { if (!BOOT_OK && bc && bc.boot && bc.vers && Date.now() - (bc.at || 0) < 3 * 864e5) {   /* Dec 6 (g): up to 3 days (was 12 hours: every first opening of the day waited for the server); it is replaced as soon as the server answers */ BOOT = bc.boot; BOOT_OK = true; CACHED = true; VERS = bc.vers; window.__petCacheOnly = true; return true; } return false; }
+  try { cacheUse(JSON.parse(localStorage.getItem(BCACHE) || 'null')); } catch (e) {}   // the copy kept as text: browsers where IndexedDB is blocked in this frame (see cacheSave)
   var CACHE_P = CACHED ? Promise.resolve(true) : idbGet('boot').then(function (bc) { try { return cacheUse(bc); } catch (e) { return false; } });
   try { document.addEventListener('visibilitychange', function () { if (document.hidden) cacheSave(); }); window.addEventListener('pagehide', cacheSave); } catch (e) {}
 
@@ -142,18 +146,24 @@
   /* Nov 18 (11:45): case history lines (act) and attendance records (att) are never dropped. Each is its own record, so
    * sending one late cannot overwrite anything newer; before, they were thrown away after 15 minutes without a
    * connection (or 2 minutes after a reload), and those actions were missing from productivity and the scorecard. */
-  var KEEP = { act: 1, att: 1 }, KEEP_MAX = 7 * 864e5;
-  function keepIt(a) { return !!(a && KEEP[a.c]); }
+  /* Dec 6 (g): also never dropped: a sign-in (avail: carries the shift's log-in; the server keeps every sign-in time and the
+   * first log-in, so a late copy changes nothing newer) for 12 hours, and a case change made only of list fields the server
+   * merges (checklist items with their reminders, orders, ...: sent with their base) for 7 days. */
+  var KEEP = { act: KEEP_MAX_D(7), att: KEEP_MAX_D(7), avail: 12 * 3600000 }, KEEP_MAX = 7 * 864e5;
+  function KEEP_MAX_D(d) { return d * 864e5; }
+  function mergeOnly(op, a) { var d = a && a.data; return op === 'patch' && a.c === 'cases' && !!d && !!d.__base && typeof d.__base === 'object' && Object.keys(d).every(function (k) { return k === '__base' || Object.prototype.hasOwnProperty.call(d.__base, k); }); }
+  function keepFor(op, a) { return !a ? 0 : KEEP[a.c] || (mergeOnly(op, a) ? KEEP_MAX : 0); }
+  function keepIt(a, op) { return keepFor(op, a) > 0; }
   function replayOutbox(mine) {
     var live = {}; Object.keys(PEND).forEach(function (k) { if (PEND[k].ob) live[PEND[k].ob] = 1; });
-    var o = obRead(), now = Date.now(), keys = Object.keys(o).filter(function (k) { return mine ? (!live[k] && keepIt(o[k] && o[k].a)) : k.indexOf(CID + ':') !== 0; });
+    var o = obRead(), now = Date.now(), keys = Object.keys(o).filter(function (k) { return mine ? (!live[k] && keepIt(o[k] && o[k].a, o[k] && o[k].op)) : k.indexOf(CID + ':') !== 0; });
     keys.sort(function (x, y) { return (o[x].t || 0) - (o[y].t || 0); });
     if (!keys.length) return;
     var cur = obRead(); keys.forEach(function (k) { delete cur[k]; }); obWrite(cur);   // each one is re-added under this page while it is sent
     keys.forEach(function (k) {
       var e = o[k];
-      if (!e || !e.op || !WRITE_OPS[e.op] || (now - (e.t || 0) > 2 * 60000 && !(keepIt(e.a) && now - (e.t || 0) < KEEP_MAX))) return;    // too old: newer data may exist (case history and attendance are always sent: each entry is its own record)
-      if (e.a && (e.a.c === 'config' || e.a.c === 'seat' || e.a.c === 'avail')) return;   // settings (the shift schedule, ...) are never replayed: a newer copy may have been saved since (Nov 17)
+      if (!e || !e.op || !WRITE_OPS[e.op] || (now - (e.t || 0) > 2 * 60000 && !(now - (e.t || 0) < keepFor(e.op, e.a)))) return;    // too old: newer data may exist (history, attendance, sign-ins and merged case lists are always sent: a late copy cannot overwrite anything newer)
+      if (e.a && (e.a.c === 'config' || e.a.c === 'seat')) return;   // settings (the shift schedule, ...) are never replayed: a newer copy may have been saved since (Nov 17)
       rpc(e.op, e.a).then(function () { try { bump(e.a.c); } catch (x) {} }, function () {});
     });
   }
@@ -161,7 +171,7 @@
     var now = Date.now();
     Object.keys(PEND).forEach(function (k) {
       var p = PEND[k];
-      if (now > p.due) { delete PEND[k]; if (!keepIt(p.a)) obDel(p); p.reject(mkErr('Cannot reach the database', 'unavailable')); }   // case history / attendance stay in the outbox and are sent later
+      if (now > p.due) { delete PEND[k]; if (!keepIt(p.a, p.op)) obDel(p); p.reject(mkErr('Cannot reach the database', 'unavailable')); }   // history, attendance, sign-ins and merged case lists stay in the outbox and are sent later
     });
     flush();
   }
@@ -175,7 +185,7 @@
   setInterval(function () { if (SYNC && !DOWN) try { replayOutbox(true); } catch (e) {} }, 60000);   // history/attendance left over from a long outage
   /* coming back to the tab (browsers slow timers down in background tabs): ask for the latest at once */
   function wake() { if (!SYNC) return; AWAIT = 0; flush(); }
-  try { document.addEventListener('visibilitychange', function () { if (!document.hidden) wake(); }); window.addEventListener('focus', wake); window.addEventListener('online', wake); } catch (e) {}   // idle heartbeat: one quiet rerun every few seconds; saves go out immediately (kick)
+  try { document.addEventListener('visibilitychange', function () { if (!document.hidden) wake(); }); window.addEventListener('focus', wake); window.addEventListener('online', wake); } catch (e) {}
 
   window.addEventListener('message', function (ev) {
     var d = ev.data;
@@ -249,10 +259,10 @@
   window.__petRealNames = function (names) { return rpc('real_names', { names: names }, 30000); };
   /* the shift schedule template is the file in the repo (templates/), read by the server on every download */
   window.__petTemplate = function (name) { return rpc('template', { name: name }, 30000); };
-  /* IM•LOGIC: read-only search of the PET Station database (server side, see pet_lookup in streamlit_app.py) */
+  /* IVM•LOGIC: read-only search of the PET Station database (server side, see pet_lookup in streamlit_app.py) */
   window.__petLookup = function (q) { return rpc('pet_lookup', { q: q }, 30000); };
   window.__petGet = function (id) { return rpc('pet_get', { id: id }, 30000); };
-  /* linked PET cases changed since a time (keeps linked cases up to date with PET), and the IM•LOGIC ⇄ PET message thread */
+  /* linked PET cases changed since a time (keeps linked cases up to date with PET), and the IVM•LOGIC ⇄ PET message thread */
   window.__petSync = function (ids, since) { return rpc('pet_sync', { ids: ids, since: since || 0 }, 30000); };
   window.__bridge = function (op, args) { return rpc(op, args || {}, 20000); };
 
