@@ -1,11 +1,11 @@
-"""Keep the IM•LOGIC Streamlit Cloud app awake (run by .github/workflows/keep_awake.yml).
+"""Keep the IVM•LOGIC Streamlit Cloud app awake (run by .github/workflows/keep_awake.yml).
 
 A plain web request is not enough: a sleeping Streamlit Cloud app shows "This app has gone to sleep" and its
 "Yes, get this app back up!" button must be clicked in a real browser. This script:
   1. opens the app in headless Chrome (the Chrome already on GitHub's runners; Playwright's own Chromium as a fallback),
   2. clicks the wake-up button wherever it is (the page or the frame inside it), also while the app is starting,
   3. reports the app awake only when the app itself answers: Streamlit's health check says "ok", or the app's own
-     page (stApp / the IM•LOGIC frame) has loaded inside Streamlit Cloud's frame,
+     page (stApp / the IVM•LOGIC frame) has loaded inside Streamlit Cloud's frame,
   4. tries three times; on failure it saves a screenshot and the page text in keep_awake_debug/ (uploaded by the
      workflow as an artifact) and prints a clear error.
 
@@ -22,7 +22,7 @@ import urllib.request
 
 WAKE = re.compile(r"get this app back up|wake (it|this app) (back )?up", re.I)
 ASLEEP = re.compile(r"(app|this app) (has gone|is) (to )?sleep|zzzz", re.I)
-UP_SELECTORS = ("#landing", "#stn-strip", "[data-testid='stApp']", ".stApp")   # IM•LOGIC's own page first, then Streamlit's
+UP_SELECTORS = ("#landing", "#stn-strip", "[data-testid='stApp']", ".stApp")   # IVM•LOGIC's own page first, then Streamlit's
 DEBUG = pathlib.Path(os.environ.get("KEEP_AWAKE_DEBUG", "keep_awake_debug"))
 
 
@@ -146,7 +146,7 @@ def main() -> int:
     url = (sys.argv[1] if len(sys.argv) > 1 else os.environ.get("APP_URL", "")).strip()
     if not url:
         gh_error("APP_URL is not set. Add the repository secret APP_URL (Settings > Secrets and variables > Actions) "
-                 "with the IM•LOGIC app's address, e.g. https://your-app.streamlit.app")
+                 "with the IVM•LOGIC app's address, e.g. https://your-app.streamlit.app")
         return 2
     if not re.match(r"^https?://", url):
         url = "https://" + url
