@@ -1232,6 +1232,9 @@ class Bridge:
             if len(done) > 3000:
                 for k in sorted(done, key=done.get)[:1000]:
                     done.pop(k, None)
+            if len(bucket) > 400:                  # Dec 7 (a): a browser that stops acknowledging cannot pile up answers in memory
+                for k in list(bucket)[:len(bucket) - 300]:
+                    bucket.pop(k, None)
             for r in msg.get("reqs") or []:
                 rid = str(r.get("id"))
                 if rid in bucket or rid in done:
@@ -1337,15 +1340,25 @@ def json_safe(v: Any) -> Any:
     return fix(v)
 
 
+def slim(msg: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Dec 7 (a): what the session keeps of the browser's last message: who sent it, its number and what it holds. The
+    requests themselves (which can carry pictures and whole documents) are already handled and are not kept in memory."""
+    if not isinstance(msg, dict):
+        return msg
+    return {k: v for k, v in msg.items() if k in ("cid", "tick", "have", "ack")}
+
+
 def absorb(bridge: Bridge, prev: Optional[Dict[str, Any]], value: Optional[Dict[str, Any]],
            reply: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], bool]:
     """Process the component value of one script run. Returns (new prev, rerun needed to deliver results)."""
     if value is None or (prev is not None and value.get("tick") == prev.get("tick") and value.get("cid") == prev.get("cid")):
         return prev, False
     bridge.handle(value)
+    if value.get("reqs") or value.get("ack"):
+        return slim(value), True               # answers to deliver: one more run (cheaper than building the reply twice)
     fresh = bridge.reply(value)
     strip = lambda r: {k: v for k, v in r.items() if k != "now"}  # noqa: E731
-    return value, strip(fresh) != strip(reply)
+    return slim(value), strip(fresh) != strip(reply)
 
 
 # ============================================================================= Streamlit UI
@@ -1497,7 +1510,7 @@ def _bridge_run(st, component, bridge: "Bridge") -> None:
         if isinstance(early, dict) and early.get("cid") and early.get("tick") is not None:
             if not (prev is not None and early.get("tick") == prev.get("tick") and early.get("cid") == prev.get("cid")):
                 bridge.handle(early)
-                prev = early
+                prev = slim(early)
                 st.session_state["last_msg"] = prev
     except Exception:  # noqa: BLE001
         pass

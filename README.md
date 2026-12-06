@@ -171,6 +171,39 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 7 (a): tidier calendar views, assigned-only Focus, manager schedule, Excel import, stability
+
+**Calendar**
+- **Weekly:** activities that fill the whole scheduled shift (All Day items, and the middle days of a task over several days) now sit in the **All day** row instead of covering the hour grid.
+  - The All day row shows 2 per day, then **+N more**.
+  - In the grid, at most 2 activities sit side by side; the rest go into a **+N more** box.
+  - Each "+N more" opens a short list; click an item there to open it.
+- **Daily:** whole-shift activities are all listed in the All day row, three to a line. The grid shows up to 4 side by side, then **+N more**, so nothing is hidden under a full-block bar.
+- **Agenda:** an open day now grows to show all of its activities. Before, the day boxes were squeezed and cut off.
+- **Focus for Today and Upcoming Activities** list only what is assigned to you. A project's milestones, tasks and subtasks owned by someone else stay off these lists, even for the project owner or whoever created the project. They still see the whole project on the calendar itself. The welcome page uses the same Focus card.
+- **Manager schedule:**
+  - A manager's schedule comes from **Calendar Settings › My weekly schedule**. Uploading a monthly shift schedule no longer overwrites a manager, and day values left by an earlier upload are not used for managers.
+  - A day a manager changes in the app (the calendar's day pop-up) still counts.
+  - Staff rows update from the upload as before.
+
+**Projects**
+- **Published plan:** shows every row at full height, so the page scrolls rather than a short box with empty space under it.
+- **Speed:** while Create Project (or a work item window) is open, the calendar behind it is no longer rebuilt for every change that arrives. It catches up once the window closes, so adding many milestones and tasks stays quick.
+- **Import from Excel**, on the Projects list and in Create Project step 1, with a **Template** download:
+  - **The template:** `templates/IVM-LOGIC Project Template.xlsx`, also inside the app. It is a formatted workbook with an Instructions sheet, a **Project** sheet (required cells in yellow; drop-downs for Type, Priority and Status) and a **Work Items** sheet (ID, Type, Parent ID, Title, Work Stream, Owner(s), Start / End Date, Depends On, Dependency Type, Description; drop-downs; an example plan).
+  - **Importing:** fills in Create Project with the details, milestones, tasks, subtasks, workstreams, owners, dates and dependencies, then opens Plan & Schedule so it can be checked before Save as Draft or Create Project.
+  - **What gets fixed up:** a blank Type or Parent is worked out from the ID (1 / 1.1 / 1.1.1). Names the app does not know, unknown values and broken references are listed in a "please check" note.
+  - **Wrong file:** a file that is not the template is refused with a clear message.
+
+**Stability (the app crashing)**
+- The server keeps only a small summary of each browser message instead of the whole message, which can carry pictures and whole documents.
+- Answers waiting for a browser that stops acknowledging are capped.
+- A message with requests is answered with one quick extra run instead of building the reply twice. This means less memory and less work on every one-second exchange.
+
+**Tests**
+- New: `tests/dec7a.js`, plus `tests/fixtures/pj_template_aoa.json` (the template's content).
+- Updated: `dec6.js` (the Import button; Upcoming shows only assigned items) and `dec6i.js` (the plan no longer scrolls inside its box).
+
 ## Dec 6 (j): workstream per milestone, task and subtask
 
 - **Per work item:** the workstream (**People**, **Process** or **Technology**) belongs to each milestone, task and subtask, not to the project.
