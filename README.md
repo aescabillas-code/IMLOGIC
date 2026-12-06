@@ -171,6 +171,96 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 6 (j): workstream per milestone, task and subtask
+
+- **Per work item:** the workstream (**People**, **Process** or **Technology**) belongs to each milestone, task and subtask, not to the project.
+  - You pick it in Add Work Item (Create Project, step 2), in Add Milestone / Task / Subtask, and in Edit Project.
+  - A subtask with no workstream of its own follows its task ("Same as the task").
+- **In the Gantt chart:** a **Work Stream** column, after Task / Milestone, shows each row's workstream as a colour-coded label with an icon, as in the reference picture:
+  - People: purple, with a people icon.
+  - Process: blue, with a gear icon.
+  - Technology: orange, with a screen icon.
+  - Rows without a workstream show "—".
+- **Legend:** a "Work Stream: People · Process · Technology" legend sits above the chart, on the published page and in Edit Project.
+- **Shown in all three plan tables:** the published page, Edit Project, and the Create Project plan. The bars keep their usual colours.
+- **Elsewhere:** the workstream also shows on the work item's details window and in the calendar's hover details.
+- **Removed:** the project-level Workstream added in Dec 6 (i). That means its field in Create / Edit Project, the list filter and column, and its Project Details row.
+- **Tests:** `tests/dec6i.js` was updated. `dec6.js` and `dec6b.js` now expect the new column.
+
+## Dec 6 (i): workstreams, a published project page, drafts that can be published, hover details, no redraw
+
+**Workstream**
+- Replaced in Dec 6 (j): the workstream is now set per milestone, task and subtask, not per project.
+
+**No visible redraw; the page keeps its place**
+- The calendar, the project pages, Create Project, the task form and the welcome page are now updated in place (`domMorph`): only what changed is touched.
+- Before, every change (yours or one arriving live) rebuilt the whole screen. The page flashed, cards faded in again, and anything scrolled jumped back to the top.
+- Now the scroll position, focus, typed text and pictures stay as they are.
+- In **Create Project**, adding or changing a task no longer jumps back to the top of the window.
+
+**Published project page** (laid out like the reference picture)
+- **Header:** the title with **Edit**, **Export** and ⋯.
+- **Info strip:** dates, members, owner and overall progress.
+- **Milestone stepper**, with "Current: …".
+- **Two columns:**
+  - Left: **Plan & Schedule** and **Work Breakdown**, with Overview, Team, Attachments, Notes and History still available as smaller tabs.
+  - Right: Project Details, Team, Milestones and Recent Activity.
+- **Plan:** columns are # / Task / Milestone / Status / Duration / Start / Finish.
+  - A revised target keeps its ↻ history, with the original target inside.
+  - ⋯ on a row still completes the item or adjusts its target date.
+- **Add Task / Add Subtask / Auto Schedule / Set Dependency** now appear only in **Edit Project**. A published project is view-only until Edit is clicked.
+
+**Gantt chart**
+- The month labels are side by side. A header style meant for the weekly scale had stacked them one per line.
+- Every month (or week) gets enough width to read. The chart scrolls sideways with the task columns fixed, and the header row stays on top while scrolling down.
+- The chart now uses most of the window height.
+- The two large legend cards are replaced by one slim legend line under the chart.
+- The "Today" label no longer goes off the edge.
+
+**Drafts**
+- **Edit** (or **Continue Draft**) on a draft opens the same Create Project steps with everything saved. **Publish Project** makes it a live project, logged as "Project created from draft".
+
+**Calendar**
+- **Hover details:** hovering an activity shows its details in Month, Week, Day, Agenda and Upcoming. You see the title, type, status, day, time, owners, project, place and notes.
+- **Owners' calendars:** project milestones, tasks and subtasks appear on their owners' calendars, even when the owner is not on the project team.
+  - Each person sees the project work assigned to them.
+  - The project owner and whoever created the project see all of it.
+  - Items without an owner show for everyone on the project.
+  - Before, everyone on a project saw every task, which crowded the calendar.
+- A draft stays off the calendar until it is published.
+
+**Tests**
+- New: `tests/dec6i.js`.
+- Updated for the intended changes: `dec4.js` and `live_dec3b.js` (pick a workstream), `dec6.js` and `dec6b.js` (new page and columns; buttons only in Edit), and the Daily check (a piece of a task over several days on a working day).
+- `feature_checks.js` and `sla_report.js` have checks that fail just after midnight. The previous build fails them in exactly the same way at that hour.
+
+## Dec 6 (h): tasks over several days, green scheduled hours, one tick box in Focus for Today
+
+**Tasks over several days**
+- The task form has a **Start Date** and an **End Date**. For a task over several days, the Start Time belongs to the start date and the End Time to the end date. Duration shows the number of working days.
+- On the calendar the task shows once a day, inside the person's scheduled hours:
+  - the first day runs from the start time to the end of the shift;
+  - the days in between cover the whole shift;
+  - the last day runs from the start of the shift to the end time.
+- The person's **OFF** and **PTO** days are skipped. They are not shown and are not counted in Duration. A day with no shift falls back to the whole day.
+- **All Day** now means the whole scheduled hours (for example 08:00–17:00). It shows as a block across the shift in Week and Day views, labelled "All day". With no shift that day it stays a whole-day item.
+- **Projects:** project tasks and subtasks over several days follow the same rules. They are not shown on the person's OFF and PTO days.
+- A repeating task keeps working, and the label of each day's piece shows the whole span (for example "Dec 7, 1 PM – Dec 10, 11 AM").
+
+**Calendar look**
+- The scheduled-hours band in Week and Day views is now a clear green, with a green edge.
+- **Break** is removed from the task types, the activity types, the legend and Reports. Existing Break items show as Non-Project, and are saved as Other when edited.
+
+**Focus for Today and Upcoming Activities**
+- **Focus for Today:** each row has one tick box, the working one, which counts toward Today's Progress. The ticked-box Task icon looked like a second box, so it is removed; meetings and other types keep their icon.
+- **Upcoming Activities:** the non-working Task icon is replaced with a working tick box. Ticking it completes the item without opening it.
+- The Focus card now has its own highlight: a warm gold background and border. The other cards stay white.
+- **Welcome page:** shows the calendar's own Focus for Today card, built by the same code (`cvFocusHtml`) with the same styles and the Inter font. Ticking there completes the task, and the progress updates at once. Clicking a title opens the calendar on that day with the item.
+
+**Tests**
+- New: `tests/dec6h.js`.
+- Updated for the intended changes: `dec3c.js` (the Focus title and the End Date), `dec4.js` (OFF/PTO skipping is covered by dec6h) and `dec6.js` (no Break type).
+
 ## Dec 6 (g): white screen, lost saves, slow start-up, clean-up
 
 **White screen (the app frame being rebuilt)**
