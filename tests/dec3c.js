@@ -96,7 +96,7 @@ const SH = process.env.SHOTS || '/home/claude/build';
   ok(r === 0, 'no reminder once it is done for the period ' + r);
 
   // ---------- manager welcome page shows the planner ----------
-  r = await p.evaluate(() => { ME = { role: 'manager', name: 'Jeff Bote' }; applyMe(); SIM_USER = 'Jeff Bote'; const h = welcomeHtml(); return { cal: /Today's Focus/.test(h), item: /Review weekly SLA report/.test(h) }; });
+  r = await p.evaluate(() => { ME = { role: 'manager', name: 'Jeff Bote' }; applyMe(); SIM_USER = 'Jeff Bote'; const h = welcomeHtml(); return { cal: /Focus for Today/.test(h), item: /Review weekly SLA report/.test(h) }; });
   ok(r.cal && r.item, 'Dec 3 (j): the welcome page shows the calendar\'s Today\'s Focus ' + JSON.stringify(r));
 
   // ---------- Incident Manager / Vendor Manager ----------
@@ -250,8 +250,8 @@ const SH = process.env.SHOTS || '/home/claude/build';
 
   // ---------- Dec 3 (i): several-day events, more repeat options, tasks with their own dates, meeting link → Join, team background ----------
   r = await p.evaluate(k => { CPREF.app = false; CALQ.length = 0; CAL_OPENPOP = null; hide('cal-pop'); ME = { role: 'manager', name: 'Jeff Bote' }; applyMe(); SIM_USER = 'Jeff Bote'; calOpen(k, 'Jeff Bote'); calSec('cal'); calAt(k, 9 * 60); const c = document.getElementById('cal-item'); const off = !document.getElementById('ci-recn'); document.getElementById('ci-rec-on').click();
-    return { off, every: !!document.getElementById('ci-recn'), units: [...document.getElementById('ci-recu').options].map(o => o.textContent), ends: [...c.querySelectorAll('.nt-rad')].map(x => x.textContent.trim()), noRange: !document.getElementById('ci-date2') }; }, k);
-  ok(r.off && r.every && JSON.stringify(r.units) === '["Day(s)","Week(s)","Month(s)","Year(s)"]' && JSON.stringify(r.ends) === '["Never","On","After"]' && r.noRange, 'Dec 6 (b): the Repeat switch shows Repeat Every [N] with Day(s) / Week(s) / Month(s) / Year(s) and Ends Never / On / After ' + JSON.stringify(r));
+    return { off, every: !!document.getElementById('ci-recn'), units: [...document.getElementById('ci-recu').options].map(o => o.textContent), ends: [...c.querySelectorAll('.nt-rad')].map(x => x.textContent.trim()), range: !!document.getElementById('ci-date2') }; }, k);
+  ok(r.off && r.every && JSON.stringify(r.units) === '["Day(s)","Week(s)","Month(s)","Year(s)"]' && JSON.stringify(r.ends) === '["Never","On","After"]' && r.range, 'Dec 6 (b): the Repeat switch shows Repeat Every [N] with Day(s) / Week(s) / Month(s) / Year(s) and Ends Never / On / After (Dec 6 h: the form has an End Date again for tasks over several days) ' + JSON.stringify(r));
   await p.fill('#ci-title', 'Vendor onsite visit'); await p.fill('#ci-t2', '17:00'); await p.click('#ci-rec-on'); await p.waitForTimeout(60);
   await p.fill('#ci-loc', 'https://teams.microsoft.com/l/meetup-join/onsite'); await p.locator('#ci-loc').dispatchEvent('change'); await p.waitForTimeout(80);
   r = await p.evaluate(() => ({ input: !!document.getElementById('ci-loc'), join: ((document.querySelector('#cal-item a.ltl') || {}).textContent || '').trim() }));
