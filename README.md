@@ -171,6 +171,25 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 7 (d): the calendar on a phone; the header on a phone
+
+**App header (screens up to 640 px wide)**
+- The app name keeps its own room, so the calendar, settings, name and log-out buttons are no longer covered by it.
+- The name button shortens with "…".
+- The header's subtitle is hidden on a phone.
+
+**Calendar (screens up to 760 px wide)**
+- **Sections:** Calendar, Projects, Reports and Settings move to a bar at the bottom of the screen.
+- **Header:** wraps onto two rows: the title, name and Home, then the search box across the full width.
+- **Scrolling:** the page scrolls, and Focus for Today, Upcoming Activities and the legend come under the calendar.
+- **Weekly and Monthly** scroll sideways inside their box, so days stay readable. **Daily** and **Agenda** fit the screen; Agenda rows are tighter.
+- **Projects, Reports and Settings:** grids become one or two columns (KPI tiles two to a row), wide tables scroll sideways, and filters wrap.
+- **Create Project:** the header, Import / Template buttons and footer buttons wrap to fit.
+- The desktop layout is unchanged.
+
+**Tests**
+- New: `tests/dec7d.js`, checked at 390 px and 360 px wide, plus the desktop layout.
+
 ## Dec 7 (c): two text sizes across the app, more clickable charts, at-risk reminders
 
 **Text sizes**
