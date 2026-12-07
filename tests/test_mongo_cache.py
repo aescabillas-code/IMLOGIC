@@ -29,7 +29,7 @@ class Coll:
         hit()
         return Cursor(dict(v) for v in self.d.values())
 
-    def find_one(self, q):
+    def find_one(self, q, proj=None):
         hit()
         v = self.d.get(q["_id"])
         return dict(v) if v else None
@@ -44,9 +44,11 @@ class Coll:
         if v is None:
             return types.SimpleNamespace(matched_count=0)
         v.update(u.get("$set", {}))
+        for k, p in u.get("$push", {}).items():          # Dec 8: the change log kept next to the counter
+            v[k] = (v.get(k, []) + list(p["$each"]))[p.get("$slice", -10**9):]
         return types.SimpleNamespace(matched_count=1)
 
-    def find_one_and_update(self, q, u, upsert=False, return_document=None):
+    def find_one_and_update(self, q, u, upsert=False, return_document=None, projection=None):
         hit()
         v = self.d.setdefault(q["_id"], {"_id": q["_id"], "v": 0})
         v["v"] = v.get("v", 0) + u["$inc"]["v"]
