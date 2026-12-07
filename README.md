@@ -171,6 +171,30 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 8: Store Hours format; PAT Case Owner; steadier server (no white screen / reload)
+
+**PET Audit window**
+- **Store Hours** is picked as a first day, a last day, an opening time and a closing time, and saved as text in the
+  form `Mon-Sat: 6:00am - 10:00pm` (one day: `Sun: 8:00am - 8:00pm`). Nothing is saved until the days and both times are
+  picked; the line under the field shows how it will read. An audit saved earlier with a date and time still opens and
+  shows that earlier entry.
+- **PAT Case Owner** (in the Case box, under Owner): a list of the names on the **PAT shift schedule**. The server reads
+  them read-only from the PAT database (`config/staff`, only names and roles) through the new `pet_staff` operation and
+  keeps them for a minute; the page keeps the last list too, so a short PAT outage still shows it (with a note). A change
+  is written to the audit's history. Same PAT connection settings as the PET Station lookup (`PET_MONGODB_URI`,
+  `PET_MONGODB_PASSWORD`, `PET_MONGODB_DB`).
+
+**Server (no white screen, redraw or reload)**
+- `.streamlit/config.toml`: `disconnectedSessionTTL = 7200`. A page whose connection dropped (laptop asleep, phone screen
+  off, tab in the background, Wi-Fi change) finds its own session again when it comes back, instead of a new one that
+  rebuilt the app's frame (white screen, then a full reload). Streamlit's default kept a dropped session for 2 minutes.
+- The change log is now also kept in MongoDB next to each change counter (`_meta.<collection>.log`, the last 400
+  changes). After a server restart, or for a change saved by another server process, open pages still receive only the
+  changed documents instead of the whole collection again, which replaced the data under the screen and redrew it.
+  The change counters are read without these logs; the save never waits for the log.
+- The side panel (storage status) is drawn after the app's frame and can no longer end a run before the frame is drawn.
+- Tests: `tests/dec8.js` (browser), `tests/test_dec8.py` (server).
+
 ## Dec 7 (d): the calendar on a phone; the header on a phone
 
 **App header (screens up to 640 px wide)**

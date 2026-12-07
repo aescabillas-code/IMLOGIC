@@ -48,6 +48,7 @@ PUSH_MAX_BYTES = 1_500_000              # ... and only if it is this small as JS
 PUSH_TOTAL_BYTES = 3_000_000            # all collections sent along with one answer together
 NO_MIRROR = {"att"}                     # read by the page only with a date filter (always from the server): not sent with the page
 DOWN_GRACE = 8.0                        # seconds MongoDB may be unreachable before the page is told (short hiccups stay silent)
+CHANGE_LOG_DB = 400                     # Dec 8: recent changes also kept in MongoDB (see MongoStore._log_db)
 CHANGE_LOG = 2000                       # recent changes remembered per collection: browsers get only the changed documents
 MAX_ASSET_CHARS = 14_000_000            # ~10 MB file as a base64 data URL (a MongoDB document holds 16 MB)
 # Connection resilience: a dropped or briefly unreachable MongoDB connection is retried quietly instead of failing.
@@ -395,6 +396,7 @@ class MongoStore(MemStore):
         self._reads: Dict[Any, Tuple[int, Any]] = {}
         self._snap: Optional[Tuple[Any, Any]] = None
         self.changes: Dict[str, Any] = {}        # collection -> recent (version, document id) changes made through this app
+        self._logread: Dict[str, int] = {}       # collection -> version for which the change log in MongoDB was last read
         self._colls: Optional[Tuple[float, List[str]]] = None
         self._first_ping()
         self._keepalive = threading.Thread(target=self._keepalive_loop, name="pet-mongo-keepalive", daemon=True)
@@ -488,7 +490,7 @@ class MongoStore(MemStore):
             if self._vers is not None and time.monotonic() - self._vers_at < VERS_TTL:
                 return dict(self._vers)
         try:
-            fresh = self._run(lambda: {r["_id"]: int(r["v"]) for r in self.meta.find({})})
+            fresh = self._run(lambda: {r["_id"]: int(r.get("v") or 0) for r in self.meta.find({}, {"v": 1})})   # never the change logs
         except DbDown:
             with self.lock:                        # keep serving the last known counters: nothing on screen flickers
                 if self._vers is not None:
@@ -509,8 +511,10 @@ class MongoStore(MemStore):
     def _bump(self, c: str, i: Optional[str] = None) -> None:
         from pymongo import ReturnDocument
 
-        r = self._run(lambda: self.meta.find_one_and_update({"_id": c}, {"$inc": {"v": 1}}, upsert=True,
+        r = self._run(lambda: self.meta.find_one_and_update({"_id": c}, {"$inc": {"v": 1}}, upsert=True, projection={"v": 1},
                                                             return_document=ReturnDocument.AFTER))
+        if r and "v" in r:
+            self._log_db(c, int(r["v"]), i)
         with self.lock:
             if self._vers is not None:
                 nv = int(r["v"]) if r and "v" in r else self._vers.get(c, 0) + 1
@@ -522,6 +526,52 @@ class MongoStore(MemStore):
             for k in [k for k in self._reads if k[1] == c]:
                 self._reads.pop(k, None)
             self._snap = None
+
+    # Dec 8: the change log is also kept in MongoDB, next to each change counter (`_meta.<collection>.log`, the last
+    # CHANGE_LOG_DB [version, document id] pairs). After a server restart, or for a change saved by another server process,
+    # the open pages still get only the changed documents instead of the whole collection again (a whole collection
+    # replaced the data under the screen and redrew it). Best effort: the save never waits for it and never fails by it.
+    def _log_db(self, c: str, v: int, i: Optional[str]) -> None:
+        try:
+            from pymongo import WriteConcern
+            coll = self.meta.with_options(write_concern=WriteConcern(w=0))
+        except Exception:  # noqa: BLE001
+            coll = self.meta
+        try:
+            coll.update_one({"_id": c}, {"$push": {"log": {"$each": [[int(v), str(i or "")]], "$slice": -CHANGE_LOG_DB}}})
+        except Exception:  # noqa: BLE001
+            pass
+
+    def changed_since(self, c: str, v: int, cur: int) -> Optional[List[str]]:
+        ids = MemStore.changed_since(self, c, v, cur)
+        if ids is not None or cur <= v or v <= 0 or cur - v > CHANGE_LOG_DB:
+            return ids
+        with self.lock:
+            if self._logread.get(c) == cur:        # already read for this version: it does not cover it
+                return None
+            self._logread[c] = cur
+        try:
+            r = self._run(lambda: self.meta.find_one({"_id": c}, {"v": 1, "log": {"$slice": -CHANGE_LOG_DB}}))
+        except Exception:  # noqa: BLE001
+            return None
+        log = r.get("log") if isinstance(r, dict) else None
+        if not isinstance(log, list) or not log:
+            return None
+        got = []
+        for e in log:
+            if isinstance(e, (list, tuple)) and len(e) == 2:
+                try:
+                    got.append((int(e[0]), str(e[1]) if e[1] else None))
+                except (TypeError, ValueError):
+                    pass
+        with self.lock:
+            have = {x[0]: x for x in (self.changes.get(c) or [])}
+            for x in got:
+                have.setdefault(x[0], x)
+            dq = self.changes[c] = collections.deque(maxlen=CHANGE_LOG)
+            for k in sorted(have):
+                dq.append(have[k])
+        return MemStore.changed_since(self, c, v, cur)
 
     def _cached(self, key, load):
         """Result of `load()` for one collection, reused until that collection's change counter moves."""
@@ -839,6 +889,42 @@ def pet_db() -> Any:
     if fake:
         return bridge.FakeDB(fake)
     return pet_collection().database
+
+
+_PAT_STAFF: Dict[str, Any] = {"at": 0.0, "out": None}
+PAT_STAFF_TTL = 60.0                    # seconds the PAT shift schedule names are reused before PAT is read again
+
+
+def pet_staff(db: Any = None) -> Dict[str, Any]:
+    """Dec 8: the names on the PAT (PET Station) shift schedule, for the PAT Case Owner list of a PET Audit. Read only
+    (PAT keeps the schedule in config/staff, field `list`); only the names and roles are read, never the whole profiles."""
+    now = time.time()
+    hit = _PAT_STAFF.get("out")
+    if db is None and hit is not None and now - _PAT_STAFF["at"] < PAT_STAFF_TTL:
+        return hit
+    try:
+        cfg = (db if db is not None else pet_db())["config"]
+        try:
+            d = cfg.find_one({"_id": "staff"}, {"list.name": 1, "list.role": 1})
+        except TypeError:                   # test stores without projections
+            d = cfg.find_one({"_id": "staff"})
+    except ApiError:
+        if hit is not None:                 # PAT not reachable for a moment: keep the last list
+            return hit
+        raise
+    except Exception as ex:  # noqa: BLE001
+        if hit is not None:
+            return hit
+        raise ApiError("failed_precondition", f"PET database not reachable ({ex.__class__.__name__})")
+    names: List[str] = []
+    for p in (d or {}).get("list") or []:
+        n = re.sub(r"\s+", " ", str((p or {}).get("name") or "")).strip()[:120] if isinstance(p, dict) else ""
+        if n and n not in names:
+            names.append(n)
+    out = {"names": names, "at": now_ms()}
+    if db is None:
+        _PAT_STAFF.update(at=now, out=out)
+    return out
 
 
 def pet_get(i: Any, coll: Any = None) -> Dict[str, Any]:
@@ -1170,6 +1256,8 @@ def execute(store: MemStore, op: str, a: Dict[str, Any]) -> Any:
         return pet_get(a.get("id"))
     if op == "pet_sync":
         return pet_sync(a.get("ids"), a.get("since"))
+    if op == "pet_staff":
+        return pet_staff()
     if op.startswith("bridge_"):
         side = "IM"
         if os.environ.get("BRIDGE_TEST_SIDE") and a.get("side") in bridge.SIDES:   # tests only: post as the PET app
@@ -1432,7 +1520,10 @@ def main() -> None:
         raw_names = st.secrets["ACCOUNT_REAL_NAMES"] if "ACCOUNT_REAL_NAMES" in st.secrets else os.environ.get("ACCOUNT_REAL_NAMES", "")
     except Exception:  # noqa: BLE001
         raw_names = os.environ.get("ACCOUNT_REAL_NAMES", "")
-    REAL_NAMES = load_real_names(raw_names)
+    try:                                  # Dec 8: a bad value never stops the run before the app's frame is drawn
+        REAL_NAMES = load_real_names(raw_names)
+    except Exception:  # noqa: BLE001
+        pass
 
     app_password = os.environ.get("PET_APP_PASSWORD", "")
     if app_password and not st.session_state.get("pet_ok"):
@@ -1451,23 +1542,10 @@ def main() -> None:
         return store, Bridge(store), err
 
     store, bridge, store_err = boot()
-    live_problem = store.problem() if hasattr(store, "problem") else None
-
-    with st.sidebar:
-        st.subheader("Storage")
-        (st.success if store.kind == "mongodb" and not live_problem else st.error)(store.describe())
-        if live_problem:
-            st.info(live_problem)
-        if store_err:
-            st.warning(store_err)
-            if st.button("Retry connection"):
-                boot.clear()
-                st.rerun()
-        if st.button("Show document counts"):        # not on every run: each count is a database round trip
-            try:
-                st.caption(f"Documents: {store.counts()}")
-            except Exception as ex:  # noqa: BLE001
-                st.caption(f"Could not count: {ex.__class__.__name__}")
+    try:
+        live_problem = store.problem() if hasattr(store, "problem") else None
+    except Exception:  # noqa: BLE001
+        live_problem = None
 
     # Steady page (Nov 17): Streamlit keeps the app's frame only while it stays at the same place on the page. A message that
     # appears above it (an error, a spinner) moves it, and Streamlit then rebuilds the frame: a white screen and anything
@@ -1491,6 +1569,28 @@ def main() -> None:
         frag(lambda: _bridge_run(st, component, bridge))()
     else:
         _bridge_run(st, component, bridge)
+
+    # Dec 8: the side panel (storage status) is drawn after the app's frame, and nothing that goes wrong in it can stop the
+    # run: an error there used to end the run before the frame was drawn (white screen, then a reload of the whole app).
+    try:
+        with st.sidebar:
+            st.subheader("Storage")
+            (st.success if store.kind == "mongodb" and not live_problem else st.error)(store.describe())
+            if live_problem:
+                st.info(live_problem)
+            if store_err:
+                st.warning(store_err)
+                if st.button("Retry connection"):
+                    boot.clear()
+                    st.rerun()
+            if st.button("Show document counts"):        # not on every run: each count is a database round trip
+                try:
+                    st.caption(f"Documents: {store.counts()}")
+                except Exception as ex:  # noqa: BLE001
+                    st.caption(f"Could not count: {ex.__class__.__name__}")
+    except Exception as ex:  # noqa: BLE001
+        if "Rerun" in ex.__class__.__name__ or "Stop" in ex.__class__.__name__:
+            raise
 
 
 def _ckey() -> str:
