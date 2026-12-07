@@ -264,6 +264,8 @@
   window.__petGet = function (id) { return rpc('pet_get', { id: id }, 30000); };
   /* linked PET cases changed since a time (keeps linked cases up to date with PET), and the IVM•LOGIC ⇄ PET message thread */
   window.__petSync = function (ids, since) { return rpc('pet_sync', { ids: ids, since: since || 0 }, 30000); };
+  /* Dec 8: names on the PAT shift schedule (read only, cached on the server for a minute) */
+  window.__petStaff = function () { return rpc('pet_staff', {}, 20000); };
   window.__bridge = function (op, args) { return rpc(op, args || {}, 20000); };
 
   /* ---------- live updates ---------- */
