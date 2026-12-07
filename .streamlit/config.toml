@@ -2,6 +2,10 @@
 [server]
 fileWatcherType = "none"
 runOnSave = false
+# Dec 8: a page whose connection dropped for a while (laptop asleep, phone screen off, tab in the background, Wi-Fi change)
+# finds its own session again when it comes back, instead of a new one: no white screen and no reload of the app.
+# (Streamlit's default keeps a disconnected session for only 2 minutes.)
+disconnectedSessionTTL = 7200
 
 [browser]
 gatherUsageStats = false
