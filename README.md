@@ -171,6 +171,36 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 7 (c): two text sizes across the app, more clickable charts, at-risk reminders
+
+**Text sizes**
+- The whole app now uses two text sizes, both smaller than before:
+  - every header and sub-header: 15 px (`--fhd`);
+  - all body text: 12 px (`--fs`).
+- **How sizes are assigned:** each size in the page is sorted by what it was (under 16 px becomes body, 16 px and up becomes header), including sizes that grew with the window. Every heading tag uses the header size.
+- **What keeps its own size:** logos, avatar initials, icons, the agenda date badges and the cursive lines.
+- The theme's text-size slider still scales both sizes.
+
+**Clickable charts** (in addition to Dec 7 b)
+- The **KPI tiles** on every Reports tab open the list of what they count, for example Overdue Tasks lists the overdue tasks.
+- A project's **WBS Progress** donut and its legend open the work items behind each part: Completed, In Progress or Not Started. Click one to open it.
+
+**At risk of delay: a reminder**
+- **Tasks and subtasks** are at risk when they are overdue, or due within 2 days and behind (not started, or progress well under the time used).
+- **Milestones** are at risk when they are past their target date, their target moved later, or a task under them is overdue.
+- **Who is reminded:**
+  - each owner, about their own items;
+  - the project owner, about items without an owner and every milestone.
+- **The reminder:** it pops up (like the calendar reminders) listing the items and why each one is at risk.
+  - Click an item to open its project and the item.
+  - **Open project** opens the first one.
+  - **Got it** stops it for the day. It comes back the next day if the item is still at risk.
+- It follows the in-app reminders setting.
+
+**Tests**
+- New: `tests/dec7c.js`.
+- Updated for the new sizes: `dec6d.js` and `dec7b.js`.
+
 ## Dec 7 (b): smaller project title, readable header, clickable report charts
 
 - **Project title:** 26 px instead of 38 px, at most two lines. The full name shows on hover. The folder icon is smaller to match.
