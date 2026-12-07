@@ -19,7 +19,7 @@ const SH = process.env.SHOTS || '/home/claude/build';
   let r;
   // ---------- project title size ----------
   r = await p.evaluate(() => { calPjOpen('p1'); const h = document.querySelector('#cal-modal .pd-top h1'), cs = getComputedStyle(h); return { fs: cs.fontSize, h: Math.round(h.getBoundingClientRect().height), title: h.getAttribute('title').length > 40 }; });
-  ok(r.fs === '26px' && r.h <= 70 && r.title, 'the project title is smaller (26 px, at most two lines; the full name on hover) ' + JSON.stringify(r));
+  ok(r.fs === '15px' && r.h <= 40 && r.title, 'the project title is smaller (the header size, 15 px since Dec 7 c; at most two lines; the full name on hover) ' + JSON.stringify(r));
   // ---------- header readable on a wallpaper ----------
   r = await p.evaluate(() => { const c = document.querySelector('#cal-modal .cv-crumb'), cs0 = getComputedStyle(c), cs = { backgroundColor: cs0.backgroundColor, backdropFilter: cs0.backdropFilter, webkitBackdropFilter: cs0.webkitBackdropFilter }, ell0 = getComputedStyle(c.lastElementChild).textOverflow, w0 = Math.round(c.getBoundingClientRect().width); calSec('cal'); calDraw(false); const t = document.querySelector('#cal-modal .cv-ttl > div'), ts = getComputedStyle(t);
     return { crumb: cs.backgroundColor, blur: cs.backdropFilter || cs.webkitBackdropFilter, ell: ell0, ttl: ts.backgroundColor, w: w0 }; });
