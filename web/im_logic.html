@@ -448,6 +448,8 @@ body:has(#settings:not(.hidden)) #ssn-fx,body:has(#case-modal:not(.hidden)) #ssn
 .text-\[\#7c2d12\]{color:#7c2d12}.text-\[\#9a3412\]{color:#9a3412}.text-\[9\.5px\]{font-size:var(--fs,12px)}.text-indigo-800{color:#3730a3}.text-orange-700{color:#c2410c}.text-orange-900{color:#7c2d12}.text-orange-900\/80{color:rgb(124 45 18/.8)}
 @media(min-width:1280px){.xl\:grid-cols-6{grid-template-columns:repeat(6,minmax(0,1fr))}.xl\:grid-cols-7{grid-template-columns:repeat(7,minmax(0,1fr))}}
 @media(min-width:1280px) and (max-width:1500px){#stn-strip .stn-tile .p-3{padding:.6rem!important}#stn-strip .stn-tile .text-\[30px\]{font-size:var(--fhd,15px)}}
+/* Dec 7 (d): the header on a phone: the app name keeps its room; the name button shortens; nothing overlaps */
+@media(max-width:640px){header>div:first-child{gap:8px!important;padding-left:10px!important;padding-right:10px!important}header>div:first-child>div:first-child{flex:none;min-width:0}header .brand-pat{flex:none}header .brand-pat>.block{font-size:var(--fhd,15px)!important}header .brand-t,header .brand-s{display:none!important}header>div:first-child>div:last-child{flex-shrink:1!important;min-width:0;gap:6px!important;justify-content:flex-end}#me-btn{min-width:0;padding-left:10px!important;padding-right:10px!important}#me-txt{max-width:30vw;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}header>div:first-child>div:last-child>button{flex:none;padding:6px!important}}
 </style><style id="im-font">h1,h2,h3,h4,h5,h6{font-size:var(--fhd,15px)!important}*{font-family:var(--ff,Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif)!important}#cal-modal,#cal-item,#cal-lpop,#cal-shed,.cv-wl,#cv-tip,#rp-dd{--ff:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}</style></head>
 <body class="h-screen flex flex-col text-xs sm:text-sm">
 <header class="shrink-0 text-white shadow-md" style="background-image:linear-gradient(90deg,#0b4d5c,#0a3f4f,#072c3b)"><div class="max-w-none w-full mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
@@ -5053,6 +5055,8 @@ function wiSave(){if(!WI)return;const e={},chk=(o,f)=>{if(!o[f]||(Array.isArray(
 .wi-add{align-self:flex-start;border:1.5px solid #22a447;border-radius:10px;padding:5px 14px;font-size:var(--fs,12px);font-weight:800;color:#15803d;background:#fff}
 .wi-add.lg{display:flex;align-items:center;gap:8px;background:linear-gradient(135deg,#118a3a,#22a447);color:#fff;border:0;padding:10px 22px;font-size:var(--fhd,15px);margin-top:8px}.wi-add.lg svg{width:20px;height:20px}
 .wi-lh{font-size:var(--fhd,15px);font-weight:900;color:#3f5246;padding:4px 12px}
+/* Dec 7 (d): Create Project on a phone */
+@media(max-width:760px){.pw-steps{padding:6px 40px 10px}.pw-ban{flex-wrap:wrap;gap:10px;padding:10px 12px}.pw-ban>div{flex:1 1 60%;min-width:0}.pw-xl{margin-left:0;flex:1 1 100%}.pw-xl .pj-btn{flex:1;justify-content:center;white-space:nowrap}.pw-ft{flex-wrap:wrap;gap:8px;padding:10px 12px 14px}.pw-ft .pj-btn{flex:1 1 auto;white-space:nowrap;justify-content:center;padding-left:12px;padding-right:12px}}
 @media(max-width:1100px){.pw-g2,.pw-g3{grid-template-columns:1fr}.wi-f{grid-template-columns:1fr}.wi-dp{border-left:0;padding-left:0}.pw-cards{grid-template-columns:1fr}}
 `;document.head.appendChild(st)}
 
@@ -5379,6 +5383,42 @@ function cvRightHtml(who,D,tk){const now=+simNow(),T=calD(tk);
 #cv-tip .cv-bd{font-size:var(--fs,12px);font-weight:800;border-radius:7px;padding:2px 9px;background:#e3ebff;color:#1e3a8a}#cv-tip .cv-bd.proj{background:#dcf5e3;color:#14532d}#cv-tip .cv-bd.meet{background:#efe6ff;color:#4c1d95}#cv-tip .cv-bd.ot{background:#d9f3ee;color:#115e59}
 #cv-tip .s{margin-left:auto;padding:2px 8px;border-radius:99px;background:#f1f5f9;color:#475569}#cv-tip .s.dn{background:#dcfce7;color:#15803d}
 #cv-tip .r{display:flex;gap:8px;font-size:var(--fs,12px);font-weight:600;padding:3px 0;border-top:1px solid #f0f4f1}#cv-tip .r>span{flex:none;width:18px;text-align:center}#cv-tip em{color:#b45309;font-style:normal;font-weight:800}
+/* Dec 7 (d): the calendar on a phone. The sections move to a bar at the bottom; the header wraps (title, name, Home, then the
+   search); Focus for Today / Upcoming come under the calendar; the page scrolls; Weekly and Monthly scroll sideways; grids
+   become one or two columns. */
+@media(max-width:760px){
+#cal-modal .mc-wrap{zoom:1;height:100%;flex-direction:column}
+#cal-modal .mc-wrap .mc-side{position:fixed;left:0;right:0;bottom:0;width:auto;z-index:30;flex-direction:row;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:rgba(14,48,26,.94);backdrop-filter:blur(10px);box-shadow:0 -6px 20px rgba(0,0,0,.25)}
+#cal-modal .mc-wrap .mc-brand,#cal-modal .mc-wrap .mc-script{display:none}
+#cal-modal .mc-wrap .mc-nav{flex-direction:row;justify-content:space-around;width:100%;background:none;padding:0;gap:4px}
+#cal-modal .mc-wrap .mc-nav button{flex:1;flex-direction:column;gap:2px;padding:6px 4px;border-radius:12px;font-size:var(--fs,12px);justify-content:center;text-align:center}
+#cal-modal .mc-wrap .mc-nav button span{display:block!important;font-size:var(--fs,12px)!important;line-height:1.1}#cal-modal .mc-wrap .mc-nav button svg{width:22px;height:22px}
+#cal-modal .mc-wrap .mc-mainw{padding:10px 10px calc(78px + env(safe-area-inset-bottom));gap:10px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+#cal-modal .mc-wrap .mc-top{flex-wrap:wrap;gap:8px}
+#cal-modal .mc-wrap .mc-top>.flex-1{display:none}
+#cal-modal .mc-wrap .cv-ttl{flex:1 1 auto;min-width:0}#cal-modal .mc-wrap .cv-ttl p{display:none}#cal-modal .mc-wrap .cv-tic{width:40px;height:40px;border-radius:12px;padding:8px}#cal-modal .mc-wrap .cv-tic svg{width:24px;height:24px}
+#cal-modal .mc-wrap .cv-crumb{flex:1 1 100%;max-width:none;order:0}
+#cal-modal .mc-wrap .mc-search{order:5;flex:1 1 100%;max-width:none;height:42px}
+#cal-modal .mc-wrap .cv-who{max-width:46vw;min-width:0;flex:0 1 auto}#cal-modal .mc-wrap .cv-whob{min-width:0;max-width:100%}#cal-modal .mc-wrap .cv-whob b,#cal-modal .mc-wrap .cv-whob span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cal-modal .mc-wrap .cv-home{flex:none}
+#cal-modal .mc-wrap .cv-g:not(.day){min-width:700px}
+#cal-modal .mc-wrap .mc-body{flex-direction:column;flex:none;min-height:auto}
+#cal-modal .mc-wrap .mc-main{overflow:visible;flex:none}
+#cal-modal .mc-wrap .mc-right{display:flex!important;width:auto;overflow:visible}
+#cal-modal .mc-wrap .cv-hd{margin:0 8px 8px;padding:8px 10px}
+#cal-modal .mc-wrap .cv-body{margin:0 8px;flex:none;height:68vh}
+#cal-modal .mc-wrap .cv-mg{min-width:680px}
+#cal-modal .mc-wrap .cv-agr{grid-template-columns:96px 24px minmax(0,1fr) auto 28px}
+#cal-modal .mc-wrap .cv-show{padding:8px 10px 10px}
+#cal-modal .mc-wrap .pj-kpis,#cal-modal .mc-wrap .rp-kpis,#cal-modal .mc-wrap .rp-kpis.six,#cal-modal .mc-wrap .pt-ks{grid-template-columns:repeat(2,minmax(0,1fr))}
+#cal-modal .mc-wrap .rp-g2,#cal-modal .mc-wrap .rp-g2.b,#cal-modal .mc-wrap .rp-g2.c,#cal-modal .mc-wrap .rp-g2.tl,#cal-modal .mc-wrap .pd-grid,#cal-modal .mc-wrap .pt-wsum,#cal-modal .mc-wrap .pt-kp,#cal-modal .mc-wrap .rg-r,#cal-modal .mc-wrap .pt-r{grid-template-columns:minmax(0,1fr)}
+#cal-modal .mc-wrap .ep-g{grid-template-columns:repeat(2,minmax(0,1fr))}#cal-modal .mc-wrap .ep-g>*{grid-column:auto!important}
+#cal-modal .mc-wrap .pd-steps,#cal-modal .mc-wrap .pj-t,#cal-modal .mc-wrap .pk,#cal-modal .mc-wrap .rp-tbl,#cal-modal table{overflow-x:auto}
+#cal-modal .mc-wrap .pd-top{flex-wrap:wrap}#cal-modal .mc-wrap .pd-info{flex-wrap:wrap}
+#cal-modal .mc-wrap .pj-scroll{overflow:visible}
+#cal-modal .mc-wrap .cv-ttl>div{max-width:32vw}#cal-modal .mc-wrap .cv-ttl h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cal-modal .mc-wrap .cv-who{max-width:42vw}
+#cal-modal .mc-wrap .cv-ag{margin:0 4px;padding:6px 2px}#cal-modal .mc-wrap .cv-agh{gap:8px 10px;flex-wrap:wrap;padding:8px 10px}#cal-modal .mc-wrap .cv-agb{width:54px}#cal-modal .mc-wrap .cv-agt{flex:1 1 120px;min-width:0}#cal-modal .mc-wrap .cv-agl{padding:4px 8px 8px}#cal-modal .mc-wrap .cv-agr{grid-template-columns:74px 22px minmax(0,1fr) auto 26px;gap:8px}
+#cal-modal .mc-wrap .pj-fb{gap:10px}#cal-modal .mc-wrap .pj-fl{flex:1 1 44%}#cal-modal .mc-wrap .pj-tabs>button{flex:1 1 auto}#cal-modal .mc-wrap .pj-tabs .pj-create{margin-left:0}
+}
 #cv-menu{position:fixed;z-index:120;display:none;background:#fff;border:1px solid #e1e9e3;border-radius:12px;box-shadow:0 14px 30px rgba(0,0,0,.18);padding:6px;width:180px}
 #cv-menu button{display:block;width:100%;text-align:left;padding:7px 10px;border-radius:8px;font-size:var(--fs,12px);font-weight:700}
 #cv-menu button:hover{background:#eef6f0}
