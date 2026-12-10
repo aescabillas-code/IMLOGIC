@@ -171,6 +171,35 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 10 (c): Workload detail windows; the team table on laptop screens
+
+- **Team Schedule & Workload (Weekly / Monthly) now shows on every screen.** On shorter screens (e.g. 1366×768) the page's
+  column layout squeezed that card down to its header, so the table and its Weekly / Monthly switch looked missing.
+  The page's sections no longer shrink (`.wk-page>*{flex:none}`); the page scrolls instead.
+- **Detail windows, laid out like the reference pictures** (app font and text sizes, `#wk-dt`, `build/workload.js`):
+  - **Total Scheduled Work – Details** (the Total Scheduled Work tile, Total Scheduled Hours / Average per Member in the
+    summary): totals by status, members and hours; trend of tasks / activities per day (per week for long ranges);
+    work by type; work by status; the details table with search, All Projects / All Owners / All Status, Export (CSV
+    of the rows shown), pages and rows per page; hours by team member; key takeaways.
+  - **Workload Insights – Details** (Heaviest Day, Lightest Day, Workload Balance, the Peak / Lowest tiles): the selected
+    insight, members involved, activities, average per member, completion; workload by team member; activities
+    breakdown; workload summary; top 5 activities; hourly workload distribution; key takeaways and recommendations.
+  - **Workload Trend – Details** (a trend bar): daily (or weekly, in Monthly) team hours with heaviest / lightest marked
+    (click another bar to switch); day insights; workload by team member; activities breakdown; top activities; trend line.
+  - **Member Schedule Details** (a name, total, level, day cell, member bar, highest / lowest, any name in a list):
+    photo, name, role, email; hours, activities, workload level, completion; Weekly Schedule / Daily View / Task List /
+    Activity Summary; week arrows; Week / Day / Agenda; the week grid with hours per day, all-day row and the activities
+    by type; workload summary, tasks & activities by type, workload trend. **Open in Calendar** (and clicking an activity)
+    opens that person's calendar on that day (managers / Developer: anyone; others: themselves).
+  - Total Team Members, Average Workload and the distribution segments keep their short lists; names there open
+    Member Schedule Details. Esc or × closes a window.
+- **Types:** Project Tasks (project work), Meetings, Process Activities (tasks, report reviews, follow-ups), Training /
+  Enablement, Others (team activities, other). Training, report reviews, follow-ups and "other" items now count as
+  workload too (personal items still do not).
+- **Status:** Completed (ticked done; a meeting / team activity once it has ended), In Progress (started), Not Started.
+- Tests: `tests/dec10c.js` (all four windows, filters, pages, export, tabs, fonts, phone, 1366×768 table); `dec10b.js`
+  updated for the new click targets; page-size budget in `test_delta.py` +60 KB.
+
 ## Dec 10 (b): Workload dashboard (calendar side menu ▸ Workload)
 
 The Team Schedule & Workload Dashboard, laid out like the reference picture, in the app's own font and text sizes
