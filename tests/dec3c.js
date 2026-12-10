@@ -34,7 +34,7 @@ const SH = process.env.SHOTS || '/home/claude/build';
   // Dec 3 (d): no separate add button: clicking an empty half hour in the Week view opens the add pop-up at that time
   r = await p.evaluate(() => { calSec('cal'); calView('month'); const a = [...document.querySelectorAll('#cal-modal button')].some(x => /Add to calendar|\+ Add/.test(x.textContent)); calView('week'); const b = [...document.querySelectorAll('#cal-modal button')].some(x => /Add to calendar|\+ Add/.test(x.textContent)); return { addBtn: a || b, side: [...document.querySelectorAll('#cal-modal .mc-nav button')].map(x => x.textContent.trim()), views: [...document.querySelectorAll('#cal-modal .cv-seg button')].map(x => x.textContent.trim()) }; });
   ok(!r.addBtn, 'the calendar (Month / Week) has no separate add button: click a slot ' + JSON.stringify(r.addBtn));
-  ok(r.side.join('|') === 'Calendar|Projects|Reports|Settings' && r.views.join('|') === 'Monthly|Weekly|Daily|Agenda', 'Dec 6 (b): sidebar Calendar / Projects / Reports / Settings (no Tasks / Reminders tabs) and Monthly / Weekly / Daily / Agenda ' + JSON.stringify(r));
+  ok(r.side.join('|') === 'Calendar|Projects|Workload|Reports|Settings' && r.views.join('|') === 'Monthly|Weekly|Daily|Agenda', 'Dec 6 (b) + Dec 10 (b) Workload: sidebar Calendar / Projects / Workload / Reports / Settings (no Tasks / Reminders tabs) and Monthly / Weekly / Daily / Agenda ' + JSON.stringify(r));
   await p.evaluate(() => calView('week')); await p.waitForTimeout(150);
   const slot = p.locator(`#cal-modal .cv-col[data-k="${k}"] .cv-sl[data-t="10 AM"]`);
   await slot.scrollIntoViewIfNeeded(); await slot.hover(); await p.waitForTimeout(100);
