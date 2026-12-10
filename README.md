@@ -171,6 +171,54 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 10 (b): Workload dashboard (calendar side menu ▸ Workload)
+
+The Team Schedule & Workload Dashboard, laid out like the reference picture, in the app's own font and text sizes
+(`build/workload.js`, names `wld*` / `WLD*`, styles `.wk-*`). Managers and the Developer see the whole team (everyone on
+the Shift Schedule, managers included); everyone else sees their own workload (the same rule as the calendar's name list).
+
+- **Where the hours come from:** the calendar itself. Every task, meeting / activity and project task / subtask
+  *assigned* to the person (not just made by them), day by day as the calendar shows it: a task over several days counts
+  its piece inside that day's scheduled hours, All Day = the whole scheduled hours, an item with no end = 30 min.
+  Reminders, OT filings, milestones, draft or hidden projects and items shared with everyone (other than meetings /
+  activities) are not workload.
+- **Level:** hours against the person's scheduled shift hours: Light up to 50 %, Medium over 50 – 80 %, High over 80 %.
+  Day cells: green up to 50 %, yellow to 80 %, orange to 100 %, red over 100 % of that day's shift.
+- **Top (date range, top right; default this month; quick This week / This month / Next month):** Total Team Members,
+  Total Scheduled Work (distinct tasks / activities), Average Workload (hours / person / week), Peak and Lowest Workload
+  (heaviest and lightest working day), plus Workload Distribution, Workload by Team Member and Workload Summary.
+- **Middle (Weekly / Monthly with arrows, All Members or one member):** Workload Trend (total hours per day, or per week
+  in Monthly; heaviest marked), Workload Insights (heaviest day, lightest day, balance: Good / Fair / Uneven by the
+  busiest member against the average, variance = heaviest day − lightest day) and the team table (total, level, hours
+  and tasks per day or week). Saturday / Sunday show only when someone works or has work then.
+- **Everything is clickable:** a name, total, level, day cell or member bar opens that person's calendar (the day for
+  a day cell, otherwise the week); a trend bar, KPI tile, insight, distribution segment or summary row opens the list
+  behind it, and each name in the list opens that person's calendar.
+- Tests: `tests/dec10b.js`. Updated: the calendar menu checks in `dec3c.js`, `dec7d.js`; the page-size budget in
+  `test_delta.py` (+32 KB).
+
+## Dec 10: case status "On Hold - Severity Verification"; the person who enters a case owns it
+
+**On Hold - Severity Verification** (case status, next to Customer Hold; also for CSR cases)
+- Choosing it stops the station SLA clock at once. It stays stopped until the case status is changed to anything else,
+  then runs again from where it stopped. The time on hold is kept (`stP`) and never counted against the station SLA,
+  so warnings, breaches, reports and exports all leave it out.
+- No alarm or checklist item is needed (unlike Customer Hold, which is unchanged). The case window shows an orange
+  "station clock paused" box with **Resume now (Ongoing)**; the status badge shows ⏸; the Station SLA Status reads
+  "Paused (Severity Verification)". The history records when the hold started and ended and how long it lasted.
+- The hold follows the saved status, so a status set on another screen or by bulk upload pauses from the time it was
+  set. A PET sync does not change the status while the hold is on (same as Customer Hold). A station move keeps it
+  paused in the next station; closing the case ends it. Stored on the case as `sv: {at, by}`.
+
+**New cases are owned by the person who enters them**
+- Add Case no longer auto-assigns: the person who enters the case is its owner (no round-robin turn, no "assigned"
+  notice to themselves). The pop-up after adding says "Case owner · You entered this case".
+- Only if the person entering it is not on the shift schedule does the case go to an on-shift agent as before, and
+  the history says why.
+- Hand-overs (EOS, transfer, unavailable) are unchanged. Bulk upload is unchanged (it shares old cases by the
+  hand-over rule).
+- Tests: `tests/dec10.js`.
+
 ## Dec 8: Store Hours format; PAT Case Owner; steadier server (no white screen / reload)
 
 **PET Audit window**
