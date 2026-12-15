@@ -171,6 +171,74 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 15: Each owner completes their own part; season garlands
+
+**Tasks with more than one owner.** This covers project milestones, tasks and subtasks, and calendar tasks set for several people.
+- Each owner marks only their own part: "✓ Complete My Part" in the project, or the checkbox or "Mark my part as completed" in the calendar.
+- The task is complete only when every owner has marked theirs. Until then it shows the share done next to its name (for example "2/3 · 67%"), and the progress bars, project % and milestone % count it.
+- The details list each owner with ✓ or ○ and the date they marked their part.
+- An owner can reopen their own part. The others stay done.
+- A manager or project owner who is not one of the owners still completes or reopens the whole task for everyone. So does the Status menu in Edit Project or in the task details.
+- Repeating tasks keep each owner's part per day.
+- Tasks with one owner work exactly as before. Tasks completed before this update count as done for every owner.
+
+**Season garlands.** Christmas keeps its evergreen garland and bulbs. The other themes hang their own pieces on the header garland and on the panel, card, welcome and alert strings, swaying gently:
+
+| Theme | Garland |
+|---|---|
+| Sinulog, Summer, Pride, Buwan ng Wika | Banderitas (rainbow for Pride, flag colours for Wika) |
+| Valentine's | Hearts |
+| Women's Month, Flores de Mayo | Flower garlands |
+| New Year | Gold stars |
+| Tag-ulan | Raindrops |
+| Ber months | Mini parols |
+| Halloween | Pumpkins and bats |
+
+The settings switch is named after each theme's garland.
+
+Tests: `tests/dec15.js`. `tests/dec3c.js` now expects "Mark my part as completed" for its two-owner task.
+
+## Dec 14: A theme for every month, New Year countdown, Vendor Managers, date cascade, shift start/end tasks
+
+**Seasonal themes.** Christmas (Nov 1 – Dec 30) is unchanged. Every other month now has its own theme. Each theme replaces every Christmas element: the mascot on the Due tile, the list, the traveller that crosses the screen, the helpers and sacks on cases, the login vines, the lights, the falling particles, the corner card and its countdown, the announcement pop and the colours.
+
+| When | Theme | Mascot on the tile | List (instead of the naughty list) |
+|---|---|---|---|
+| Dec 31 – Jan 7 | New Year | Baby New Year (year sash, party hat, torotot) | New Year's Resolution List |
+| Jan 8 – 31 | Sinulog | Sinulog dancer | Pit Señor list |
+| February | Valentine's | Cupid (reminds about due reminders) | Sweethearts list |
+| March | Women's Month | Maria | Women's Month list |
+| April | Summer | Beach buddy | Summer list |
+| May | Flores de Mayo / Santacruzan | Reyna Elena | Flores list |
+| June | Pride Month | Pride pal | Pride list |
+| July | Tag-ulan (rainy season) | Ulan | Rainy-day list |
+| August | Buwan ng Wika | Juan | Wika list |
+| September | Ber months | Parol kid | Ber list |
+| October | Halloween / Undas | Friendly witch | Spooky list |
+
+**The option.** In Settings → Theme → Season:
+- "Every month" picks the month's theme by itself.
+- Each pack can be chosen on its own, with its own on/off switches.
+- "Then a theme for every month" is on by default: after a chosen season ends, the month's theme follows. Turn it off for the old behaviour, where nothing shows after the season.
+- Each pack has a Preview button. "🎆 Preview the New Year countdown" plays the countdown.
+
+**New Year countdown.** At Dec 31, 11:59:50 PM (team time), a 10 → 1 countdown fills the screen. Then fireworks start and a "Welcome 2027!" pop-up appears. It closes with "Cheers! 🥂" or by itself after a minute.
+
+**Vendor Managers.** They do not have to log in. They never show as Absent in the Shift Schedule or Agent Status, and no auto-absent or end-of-shift record is written for them.
+
+**Project dates keep their duration.**
+- When a start date moves, the target date moves with it, and so do the item's tasks and subtasks.
+- Items that depend on it move by the same number of days (Finish-to-Start / Finish-to-Finish follow the end, Start-to-Start / Start-to-Finish follow the start).
+- A milestone or task is stretched if its children now end later. Done items never move.
+- This works in the wizard, in Add Work Item and in Edit Project, where moving the project start moves its end and the whole plan.
+- Adjust Target Date keeps its own history and dependent-move log as before.
+
+**Tasks at everyone's shift start or end.**
+- In the task form, under When, choose "At everyone's shift start" or "At everyone's shift end", plus a duration.
+- Each person gets the item and the reminder at their own shift time. On a rest day the item shows as all-day.
+
+Tests: `tests/dec14.js`, `tests/dec14s.js`.
+
 ## Dec 10 (c): Workload detail windows; the team table on laptop screens
 
 - **Team Schedule & Workload (Weekly / Monthly) now shows on every screen.** On shorter screens (e.g. 1366×768) the page's
