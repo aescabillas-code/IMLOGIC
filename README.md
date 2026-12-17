@@ -171,6 +171,69 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 16 (b): New Year voice in sync, clean sound, the year said in words
+
+- **In sync:** each number is now spoken as it appears. The app measures how long this device's voice takes to start and starts each word that much earlier (0.1–0.9 s). It warms the voice up 30 seconds before the countdown, prefers the device's own offline voice (network voices are slow to start), and never lets words queue up behind, so the voice can't fall behind the screen. The tick now sounds exactly when the number changes.
+- **Clean sound:** the fireworks, horns and crowd are softer and pass through a limiter, so nothing clips (measured peak 0.70, no clipped samples). They also step back while the voice speaks. The voice uses normal pitch and speed in one clear voice, plus a second voice if the device has one.
+- **The year in words:** the voice says "Happy New Year! Welcome, twenty twenty-seven!". Other years follow the same rule: 2028 is "twenty twenty-eight", 2030 "twenty thirty", 2100 "twenty-one hundred". The screen still shows "Welcome 2027!".
+
+Tests: `tests/dec16.js`, which also checks the timing of each number and the year words.
+
+## Dec 16: New Year sounds, a parade for every season, Vendor Managers, project task reminders, PET Audit findings report
+
+**New Year countdown, every year, with sound.**
+- At 11:59:50 PM on Dec 31 (team time), the countdown runs every year for the coming year: Welcome 2027, then 2028, and so on. It no longer depends on which season is chosen.
+- A voice counts "ten … one" with a tick each second. At midnight come fireworks (whistles, bangs, crackle), party horns (torotot), car horns and a cheering crowd, with voices shouting "Happy New Year!" and "Welcome 2027!".
+- All of it is made in the browser with Web Audio and the device's own voice, so nothing is downloaded. It uses the app's alert volume and stops when "Cheers!" is clicked.
+- Settings → Theme has two new switches, both on by default: "New Year countdown every Dec 31" and "With sound". "🎆 Preview the New Year countdown (with sound)" plays it.
+
+**A parade for every season.** Like Santa's sleigh and his reindeer, each theme now crosses the cases table as a parade every 10 minutes: three marchers lead, and the mascot rides behind. All parades head left.
+
+| Theme | Parade |
+|---|---|
+| New Year | Party-hat kids with torotot, and Baby New Year's rocket |
+| Sinulog | Drummers and dancers in feather headdresses, and the Sinulog float |
+| Valentine's | Little cupids on a heart ribbon, and Cupid's heart carriage |
+| Women's Month | Women with sashes, flowers and a ♀ banner, and the Women's Month float |
+| Summer | Beach kids with a beach ball, ice cream and a surfboard, and the banca |
+| Flores de Mayo | Sagalas under flower arches, and Reyna Elena's Santacruzan arch |
+| Pride Month (June) | Marchers waving rainbow flags, and the rainbow float |
+| Tag-ulan | Kids with umbrellas and a paper boat, and the paper boat |
+| Buwan ng Wika | Kids in barong and Filipiniana waving Philippine flags, and a jeepney |
+| Ber months | Carolers with parols and a tambourine, and the parol float |
+| Halloween | A ghost, a little witch and a bat with candy buckets, and the witch on her broom |
+
+**Vendor Managers are not agents.** Whether by role or by the Vendor Manager team in Settings › Profiles, Vendor Managers:
+- do not show in Agent Status (the list or its counts), the agent performance report, the bulk-assign list or the corner gifts;
+- never need to log in and are never Absent.
+
+**Project task reminder pop-up.** The pop-up now shows the task itself:
+- its project and milestone, its status, dates, due time and reminder;
+- what it depends on, the project owner and the owners (with each owner's part);
+- its progress, description and subtasks.
+
+"Open task details" opens the full task window. A project's own reminder lists the tasks due now, with their dates, owners and progress.
+
+**Reports ▸ 🔍 PET Audit findings.**
+- **Filters:** period (This month / Last month or any dates), owner, and open or completed audits.
+- **The page:** KPI tiles (audited cases, with findings, clean, readiness, at risk, revisits, misses, late parts) and key findings written out in sentences. Charts show findings by type, misses by category, readiness checks (Yes / No / N/A) and audits per week. There are tables by owner and by PAT case owner, and every audited case with its findings (click one to open it).
+- **What counts as a finding:**
+  - a part delivered after the promised ETA, or an ETA passed with no delivery recorded;
+  - an FE scheduled before the part arrives;
+  - a scissor lift not confirmed, or one arriving after the FE;
+  - no spotter;
+  - a maintenance window not confirmed with T2 or with the store;
+  - a case at risk, or at risk with no next action plan;
+  - a revisit needed;
+  - a miss.
+- **Excel:** "⬇ Excel (formatted, with charts & summary)" builds the workbook in the browser, with no library to download. It has 4 sheets:
+  1. **Summary:** banner, KPI tiles, key findings, tables, and 4 native Excel charts that stay editable.
+  2. **By Owner:** with a chart, and a PAT case owner table.
+  3. **Audited Cases:** every field, real dates, coloured Yes / No / At risk, filters and a frozen header.
+  4. **Findings Detail:** one row per finding, ready for a pivot table.
+
+Tests: `tests/dec16.js`. `tests/dec14s.js` now checks Cupid's parade.
+
 ## Dec 15: Each owner completes their own part; season garlands
 
 **Tasks with more than one owner.** This covers project milestones, tasks and subtasks, and calendar tasks set for several people.
