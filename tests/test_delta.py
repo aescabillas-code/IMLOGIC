@@ -83,7 +83,7 @@ class FastOpening(unittest.TestCase):
         page = (d / "index.html").read_text(encoding="utf-8")
         self.assertTrue((d / "landing-img.webp").exists() and (d / "landing-img-m.webp").exists())
         self.assertNotIn('id="landing-img" alt="PAT, Partner Engagement Team" draggable="false" src="data:', page)
-        self.assertLess(len(page), 1_700_000)   # Dec 14 monthly seasonal themes, New Year countdown (~60 KB); Dec 10 (c) Workload detail windows (~50 KB); Dec 10 (b) Workload dashboard (~32 KB); Dec 3 (e) "My Calendar" look ~60 KB; Dec 3 (g)–(j) calendar forms, OT, log-in fix; Dec 4 projects; Dec 6 calendar views, Projects wizard, Reports (~130 KB); Dec 6 (b) project page actions, Edit Project, Timeline report, Excel / PDF / PowerPoint export (~95 KB)
+        self.assertLess(len(page), 1_800_000)   # Dec 16 parades, New Year sounds, PET Audit findings report with its own Excel writer (~90 KB); Dec 14 monthly seasonal themes, New Year countdown (~60 KB); Dec 10 (c) Workload detail windows (~50 KB); Dec 10 (b) Workload dashboard (~32 KB); Dec 3 (e) "My Calendar" look ~60 KB; Dec 3 (g)–(j) calendar forms, OT, log-in fix; Dec 4 projects; Dec 6 calendar views, Projects wizard, Reports (~130 KB); Dec 6 (b) project page actions, Edit Project, Timeline report, Excel / PDF / PowerPoint export (~95 KB)
         self.assertNotIn("cdn.tailwindcss.com", page)          # styles are pre-built, nothing compiles in the browser
         self.assertIn('<style id="tw-static">', page)
         self.assertNotIn('xlsx.full.min.js"></script>', page)  # Excel tools load only when needed

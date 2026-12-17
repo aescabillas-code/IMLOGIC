@@ -37,7 +37,7 @@ const SH = process.env.SHOTS || '/tmp';
   // the other Christmas pieces in February: helpers in the case window, the traveller, announcements, login vines
   r = await p.evaluate(async () => { openCaseModal('5001110091'); await new Promise(z => setTimeout(z, 300)); caseDeco(); const sit = document.querySelector('#elf-sit svg'), drag = document.querySelector('#elf-drag');
     const out = { sit: !!(sit && sit.classList.contains('sp-h')), drag: !!(drag && drag.querySelector('.ed-sack svg') && drag.innerHTML.includes('M')), write: !!document.querySelector('.elf-write .sp-h') };
-    try { closeModal('case-modal') } catch (e) { hide('case-modal') } runSleigh(); out.trav = !!document.querySelector('#ssn-sleigh .sp-valentine, #ssn-sleigh svg') && document.querySelector('#ssn-sleigh').innerHTML.includes('sp-trail');
+    try { closeModal('case-modal') } catch (e) { hide('case-modal') } runSleigh(); out.trav = !!document.querySelector('#ssn-sleigh .sp-valentine, #ssn-sleigh svg') && document.querySelector('#ssn-sleigh').innerHTML.includes('sl-elf');   /* Dec 16: Cupid leads a parade */
     out.ann = santaOn() && MASC().includes('sp-valentine') && spAnn() === '💘 FROM CUPID WITH LOVE'; lpXmas(true); const lp = document.querySelector('#landing .lp-xmas'); out.lp = lp && lp.dataset.k; const before = lp && lp.querySelector('.vb.t').style.backgroundImage; out.lpHeart = before && decodeURIComponent(before).includes('C'); return out; });
   ok(r.sit && r.write && r.drag, 'the case window has Cupid helpers instead of elves (sitting, writing, dragging heart boxes) ' + JSON.stringify(r));
   ok(r.trav && r.ann && r.lp === 'valentine', 'Cupid flies over the cases table, pops out in announcements, and the login page has heart vines ' + JSON.stringify(r));
