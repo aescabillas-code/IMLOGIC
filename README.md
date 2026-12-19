@@ -171,6 +171,23 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 19 (b): The IM on duty assigns several cases at once (no Hand-over queue panel)
+
+- **No panel:** the #hand-over-queue panel above the list is gone. At EOS an agent's open cases still go to the **Queue** (owner "Queue"). They are not dealt out automatically, and they show in the case list. The Queue strip says they are waiting for the IM on duty.
+- **The IM on duty assigns them:** the button above the case list reads **⇄ Assign cases**. Click it, then:
+  1. Tick the cases, one by one, with **Select all on this page**, or with **☑ Select the N cases in the Queue**.
+  2. Choose the **New case owner**.
+  3. Click **Assign N case(s)**.
+
+  The cases move at once (no approval needed, since the IM on duty is the approver), and any waiting request for them is closed. With no IM on duty set, managers use the usual ⇄ Transfer cases bar, which moves cases straight away.
+- **One pop-up:** the new owner gets a single pop-up for all the cases assigned to them ("3 cases assigned to you"), listing every case number and who assigned them, not one pop-up per case.
+- **Agents can still ask for a Queue case:** "⇄ Transfer cases", tick it, then choose themselves. That needs the IM on duty's approval, as any transfer.
+- **Unchanged:** transfers by agents (with approval), new cases, Customer Hold, reminders, alerts, realtime saving and attendance.
+
+The page was changed directly with `tools/dec19b_patch.py`.
+
+Tests: `tests/dec19.js`.
+
 ## Dec 19: "On Hold - Handed over to India IM"; the Hand-over queue (no automatic hand-over at EOS)
 
 **New case status: On Hold - Handed over to India IM.** It is in the case status list for IM and CSR cases, right after "On Hold - Severity Verification", and works the same way:
