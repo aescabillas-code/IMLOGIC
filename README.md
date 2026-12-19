@@ -171,6 +171,26 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 19: "On Hold - Handed over to India IM"; the Hand-over queue (no automatic hand-over at EOS)
+
+**New case status: On Hold - Handed over to India IM.** It is in the case status list for IM and CSR cases, right after "On Hold - Severity Verification", and works the same way:
+- Choosing it pauses the station clock (the SLA duration) at once. The case shows "⏸ … · station clock paused" with a "▶ Resume now" button.
+- Changing the status to anything else starts the clock again from where it stopped. Time on hold is never counted against the SLA.
+- Going straight from Severity Verification to India IM (or back) keeps a single pause; only the reason changes, and that is logged.
+- A status that arrives from another screen, a bulk upload or the PET sync pauses and resumes the clock too. Closing the case ends the hold.
+
+**No automatic hand-over at EOS: the Hand-over queue.**
+- **At EOS:** when an agent reaches end of shift, or leaves the shift schedule, their open cases go to the Hand-over queue instead of being dealt out to the agents online. An agent can also move their cases there themselves before EOS ("Move my N open cases to the Hand-over queue now").
+- **Sharing off:** hand-over cases are no longer shared out again when someone signs in or comes back from Unavailable.
+- **The #hand-over-queue panel:** a Slack-style panel at the top of the page. Each message shows who handed the case over and when, the case (click to open it), and any pending request.
+- **The IM on duty** (the Incident Manager POC) picks a person under "Assign to…" and clicks **Assign**. The person gets the usual assignment notice.
+- **Anyone else** clicks **🙋 Request this case**. The request reaches the IM on duty as a "⇄ Transfer approval needed" card, the same Slack-style card as any other transfer, and also shows in the queue. **Approve** moves the case to the person who asked; **Reject** leaves it in the queue. The person who asked can withdraw the request.
+- **No IM on duty:** a manager assigns and approves.
+- **Unchanged:** new cases (owned by the person who enters them), transfers by hand from the case window, Customer Hold, reminders and alerts.
+- **For testing only:** the old automatic hand-over is still in the code but switched off. Only the older automated tests (`feature_checks.js`, `sla_profiles_queue.js`) switch it on, to keep checking it. There is no setting for it in the app.
+
+Tests: `tests/dec19.js`.
+
 ## Dec 16 (b): New Year voice in sync, clean sound, the year said in words
 
 - **In sync:** each number is now spoken as it appears. The app measures how long this device's voice takes to start and starts each word that much earlier (0.1–0.9 s). It warms the voice up 30 seconds before the countdown, prefers the device's own offline voice (network voices are slow to start), and never lets words queue up behind, so the voice can't fall behind the screen. The tick now sounds exactly when the number changes.
