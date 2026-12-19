@@ -187,7 +187,23 @@
   function wake() { if (!SYNC) return; AWAIT = 0; flush(); }
   try { document.addEventListener('visibilitychange', function () { if (!document.hidden) wake(); }); window.addEventListener('focus', wake); window.addEventListener('online', wake); } catch (e) {}
 
-  window.addEventListener('message', function (ev) {
+  /* Dec 19 (c): a big first copy of the data comes gzip-compressed (reply.bootz). It is unpacked before the answer is used;
+   * answers arriving meanwhile wait and follow in order. If it cannot be unpacked, the app reads the data the normal way. */
+  var ZQ = null;
+  function unz(b64) { var bin = atob(b64), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).text().then(function (t) { return JSON.parse(t); }); }
+  window.addEventListener('message', function zin(ev) {
+    var d = ev.data; if (!d || d.type !== 'streamlit:render') return;
+    if (ZQ) { ZQ.push(ev); ev.__zq = 1; return; }
+    var r = (d.args || {}).reply || {};
+    if (!r.bootz) return;
+    var z = r.bootz; delete r.bootz; ZQ = [];
+    var go = function () { var q = ZQ; ZQ = null; onRender(ev); q.forEach(function (e) { zin(e); if (!ZQ) onRender(e); }); };
+    try { if (typeof DecompressionStream !== 'function') throw 0; unz(z).then(function (o) { r.boot = o; }, function () {}).then(go); } catch (e) { go(); }
+    ev.__zq = 1;
+  }, true);
+  window.addEventListener('message', function (ev) { if (!ev.__zq) onRender(ev); });
+  function onRender(ev) {
     var d = ev.data;
     if (!d || d.type !== 'streamlit:render') return;
     var r = (d.args || {}).reply || {};
@@ -232,7 +248,7 @@
      * The server never applies the same request twice, so sending it again is safe. */
     Object.keys(PEND).forEach(function (k) { var p = PEND[k]; if (p.w && p.sent && p.tk && TICK - p.tk >= 2) { p.sent = 0; p.tk = 0; } });
     if (Object.keys(PEND).some(function (k) { return !PEND[k].sent; })) kick();
-  });
+  }
 
   var SEG = /^[A-Za-z0-9_\-]+$/, DOCID = /^[A-Za-z0-9_.\-~:@+]{1,200}$/;
   function parts(p) { return String(p).split('/').filter(Boolean); }
