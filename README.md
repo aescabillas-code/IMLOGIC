@@ -171,6 +171,19 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 19 (c): Case status on the Severity line; faster opening
+
+**Case window:** "Case status" now sits on the same line as Severity: High priority · Case ID · Severity · Case status. A long status is cut with "…" (the full status shows when you hover). On a phone the row still wraps.
+
+**Why opening was slow, and what changed.**
+- **The page itself** opens in about half a second; once open, the app uses very little processor time.
+- **The first answer from the server was the slow part.** It carries a copy of all the data (up to the newest 1,000 cases with their history, activity, schedules and so on), and it was sent as plain text over Streamlit's connection. In a test with 1,000 cases it was **5.8 MB**.
+- **That copy is now compressed** on the server (gzip) and unpacked in the browser: 5.8 MB became 0.17 MB in that test. Real data usually shrinks about 10 times. A copy under 200 KB, and a browser without the unpacking feature, work exactly as before. If unpacking fails, the app reads the data the normal way.
+- **Every message is compressed too:** `.streamlit/config.toml` turns on `enableWebsocketCompression`, so every later message between the browser and the server is also compressed.
+- **Unchanged:** the data, saving, realtime updates, attendance and alerts. The browser still keeps its own copy, so later openings start at once.
+
+Changed files: `web/im_logic.html` (`tools/dec19c_patch.py`), `streamlit_app.py`, `web/shim.js` and `.streamlit/config.toml` (`tools/dec19c_speed_patch.py`).
+
 ## Dec 19 (b): The IM on duty assigns several cases at once (no Hand-over queue panel)
 
 - **No panel:** the #hand-over-queue panel above the list is gone. At EOS an agent's open cases still go to the **Queue** (owner "Queue"). They are not dealt out automatically, and they show in the case list. The Queue strip says they are waiting for the IM on duty.
