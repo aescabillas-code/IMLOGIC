@@ -6,6 +6,9 @@ runOnSave = false
 # finds its own session again when it comes back, instead of a new one: no white screen and no reload of the app.
 # (Streamlit's default keeps a disconnected session for only 2 minutes.)
 disconnectedSessionTTL = 7200
+# Dec 19 (c): faster opening and updates: messages between the browser and the server are compressed (the first one carries
+# a copy of all the data). Browsers have supported this for years.
+enableWebsocketCompression = true
 
 [browser]
 gatherUsageStats = false
