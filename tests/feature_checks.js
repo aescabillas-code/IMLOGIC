@@ -51,6 +51,8 @@ function client(me) {
   vm.runInContext("STAFF=" + JSON.stringify(SAMPLE_TEAM) + ";STAFF.forEach(p=>{p.sch=mkSch(p)});ensureMgrs(STAFF);", ctx);
   // the app always opens on the profile page and does not restore a saved profile; the test signs in as `me` directly
   vm.runInContext('ME=' + JSON.stringify(me) + ';applyMe();', ctx);
+  // Dec 19: the automatic hand-over at EOS is off (Hand-over queue, tests/dec19.js); these older checks keep testing that algorithm
+  vm.runInContext('HOQ_AUTO=true;', ctx);
   return { ctx, run: c => vm.runInContext(c, ctx), els };
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -336,7 +338,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   check('a transferred case stays in the first agent\'s daily count', A.run("credOf(CASES[0]).n")===A.run("__o")&&A.run("dayN(__o,simNow())")>=1);
 
   // ---------- statuses, same-case-number merge, daily trend ----------
-  check('case statuses are Ongoing, Pending, Monitoring, Customer Hold, On Hold - Severity Verification (Dec 10), then FE Name, Tracking Number, Service Window, Scheduled, TR2, Resolved, Canceled', JSON.stringify(A.run("CSTAT"))===JSON.stringify(['Ongoing','Pending','Monitoring','Customer Hold','On Hold - Severity Verification','FE Name','Tracking Number','Service Window','Scheduled','TR2','Resolved','Canceled']));
+  check('case statuses are Ongoing, Pending, Monitoring, Customer Hold, On Hold - Severity Verification (Dec 10), On Hold - Handed over to India IM (Dec 19), then FE Name, Tracking Number, Service Window, Scheduled, TR2, Resolved, Canceled', JSON.stringify(A.run("CSTAT"))===JSON.stringify(['Ongoing','Pending','Monitoring','Customer Hold','On Hold - Severity Verification','On Hold - Handed over to India IM','FE Name','Tracking Number','Service Window','Scheduled','TR2','Resolved','Canceled']));
   check('a legacy "Scheduled TR2" status is read as Scheduled', A.run("cx({cstatus:'Scheduled TR2'}).cstatus")==='Scheduled');
   A.run("ACCOUNTS=['Account A','Account Z'];BKM=bkParse([['Case Type','Case Number','Account Name','Received on PET Queue','SFDC Case ID(s)','Model Number'],['Aruba','AR-5000','Account A','2026-11-10 09:30','5001','' ],['Aruba','AR-5000','Account A','2026-11-10 09:30','5002','AP-635'],['Aruba','AR-5000','Account A','2026-11-10 09:30','5001,5003',''],['Aruba','AR-5001','Account A','2026-11-10 10:00','6001',''],['Aruba','AR-5000','Account Z','2026-11-10 09:30','5009','']]);");
   check('rows with the same Aruba case number are combined into one case', A.run("BKM.rows.filter(r=>!r.errs.length).length")===2 && A.run("BKM.merged")===2);
@@ -852,7 +854,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   // ---------- log out button; assignment pop-up only for newly added cases ----------
   {
     check('the header has a Log out button', fs0.includes('id="logout-btn"') && fs0.includes('onclick="signOut()"'));
-    check('only adding a case sends the new-case assignment pop-up', (fs0.match(/sendAgentNotice\(/g) || []).length === 3 && !/function reassign\([^]*?sendAgentNotice/.test(fs0.slice(fs0.indexOf('function reassign('), fs0.indexOf('lag-free hand-over'))));
+    check('only adding a case (and, since Dec 19, the IM on duty assigning a case from the Hand-over queue) sends an assignment pop-up', (fs0.match(/sendAgentNotice\(/g) || []).length === 4 && !/function reassign\([^]*?sendAgentNotice/.test(fs0.slice(fs0.indexOf('function reassign('), fs0.indexOf('lag-free hand-over'))));
     A.run("ME={role:'agent',name:'Haina Azuela'};applyMe();SIGNED_IN_AT=Date.now();try{localStorage.setItem('pet_me',JSON.stringify(ME))}catch(e){}");
     A.run('signOut()');
     check('Log out signs the person out and shows the login page', A.run('ME.role') === null, A.run('JSON.stringify(ME)')); check('and the login page is shown', A.run('Date.now()-LP_T0') < 5000);

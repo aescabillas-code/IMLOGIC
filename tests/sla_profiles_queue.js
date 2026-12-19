@@ -8,6 +8,7 @@ const SHOTS = process.env.SHOTS || '/home/claude/build';
   const errs = []; p.on('pageerror', e => errs.push(String(e)));
   await p.route(/^https?:/, r => r.abort());
   await p.goto('file://' + path.join(__dirname, '..', 'web', 'im_logic.html')); await p.waitForTimeout(2500);
+  await p.evaluate(() => { HOQ_AUTO = true; });   // Dec 19: automatic EOS hand-over is off in the app (Hand-over queue, tests/dec19.js); this older test keeps checking that algorithm
   // team: Ann ended her shift 2 min ago, Ben starts in 3 hours, Cy is on shift but Unavailable; Jeff is the manager
   await p.evaluate(() => {
     const T = m => { m = ((m % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }, n = minOf(simNow());
