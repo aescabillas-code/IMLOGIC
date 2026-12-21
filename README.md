@@ -171,6 +171,14 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 21: White screen / slow opening fixed
+
+- **Websocket compression is off again.** Dec 19 (c) had switched it on in `.streamlit/config.toml`. Some networks and browsers (company proxies, some phones) cannot open a compressed websocket. Streamlit then never connects, and because the app hides Streamlit's "connecting" sign, the page just stays white. It is now `enableWebsocketCompression = false`, which is Streamlit's default.
+- **The first data copy is still compressed**, but by the app itself, so it does not depend on the network. In the test with 1,000 cases it went from 5.8 MB to about 60 KB. The server now compresses about 3 times faster (gzip level 1).
+- **Nothing waits for the unpacking.** If the browser cannot unpack the copy, or has not finished within 4 seconds, the app goes on without it and reads the data the normal way. This was tested in three cases: normal, a browser without the unpacking feature, and an unpacking that never finishes. In all three the app opened with all 1,000 cases.
+- **Unchanged:** saving, realtime updates, attendance and alerts. All the live tests pass.
+- **If the app has been idle:** on Streamlit Community Cloud, an app nobody has opened for a while is put to sleep. The first visit after that wakes it up, which can take 30 seconds or more. That is Streamlit's hosting, not the app.
+
 ## Dec 19 (c): Case status on the Severity line; faster opening
 
 **Case window:** "Case status" now sits on the same line as Severity: High priority · Case ID · Severity · Case status. A long status is cut with "…" (the full status shows when you hover). On a phone the row still wraps.

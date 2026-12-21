@@ -1351,7 +1351,7 @@ class Bridge:
             raw = json.dumps(json_safe(boot), separators=(",", ":"), allow_nan=False)
             if len(raw) < 200_000:
                 return None
-            z = base64.b64encode(gzip.compress(raw.encode("utf-8"), 6)).decode("ascii")
+            z = base64.b64encode(gzip.compress(raw.encode("utf-8"), 1)).decode("ascii")   # Dec 21: level 1, ~3x faster
             with self.lock:
                 self._bootz = (boot, z)
             return z
