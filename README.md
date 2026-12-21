@@ -35,7 +35,8 @@ Streamlit Community Cloud: same values in App settings → Secrets (see `.stream
   with a green check, amber / red “!” or a blinking red triangle (breached). Search also matches the station.
 * **Dashboard tiles:** the Total / Active / Due Reminders / Completed tiles are compact one-line tiles above the station tiles.
 * **New cases always start in WFM** (Add Case and bulk upload). They are auto-assigned exactly as in PET: to an available
-  incident manager on shift by the uploaded shift schedule and status (round robin, queue, hand-overs at EOS).
+  incident manager on shift by the uploaded shift schedule and status (round robin, queue). At EOS open cases go to the
+  Queue and are assigned by manual transfer (Dec 22).
 * **Case window order:** status bar → incident manager (owner) → Case Information + Transfer → **PET Station lookup** →
   Case Details → **Station & SLA** → Work / Part Orders → Revisit → Checklists → Case History.
 * **Station owners:** inside Station & SLA, one name field per station — *WFM on duty*, *CARE case owner*, *PSE case
@@ -80,12 +81,13 @@ Streamlit Community Cloud: same values in App settings → Secrets (see `.stream
   transfer, are written to the case history. Unticked, the case follows the normal order.
 
 Case fields added: `station`, `stAt` (entered current station), `stEnd` (clock stopped at close), `stH` (finished stays,
-with `p` = time on hold), `stO` (station owners), `petRef` (linked PET case), `stP` (time on hold in the current station),
+with `p` = time on hold), `sv` / `svE` (Severity Verification or India IM hold: start, status / last end), `stO` (station owners), `petRef` (linked PET case), `stP` (time on hold in the current station),
 `hold` (Customer Hold: linked checklist item and when the hold started), `petChk` (PET checklist, view only). Older cases without a station are shown in WFM, timed from when they
 were received.
 
 ## Case status
-The case status list starts with **Ongoing, Pending, Monitoring, Customer Hold**, followed by PET's statuses (FE Name,
+The case status list starts with **Ongoing, Pending, Monitoring, Customer Hold, On Hold - Severity Verification, On Hold -
+Handed Over to India IM**, followed by PET's statuses (FE Name,
 Tracking Number, Service Window, Scheduled, TR2, Resolved, Canceled; CSR only cases: Ordered, Escalated, Shipped,
 Delivered). The status shows as a coloured badge in the cases table, can be filtered, and appears in reports and the bulk
 case template.
@@ -149,7 +151,7 @@ Every download starts with `IM_`: `IM_Weekly_Report_…`, `IM_<report name>_…`
 ## Incident Manager POC
 PET's *coordinator on duty* is kept and renamed **Incident Manager POC** (same behaviour): a manager / coordinator picks
 the POC in the Incident Managers & Status panel; the POC gets every alert (including station SLA pop-ups), receives no
-cases, shows as *Unavailable · IM POC*, and approves or rejects manual case transfers.
+cases and shows as *Unavailable · IM POC*. (Until Dec 22 the POC also approved manual case transfers.)
 
 ## Templates
 * **Settings → 🧩 Templates:** add, edit, duplicate and delete templates of any type — *Activity log, Acknowledgement,
@@ -171,153 +173,44 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
-## Dec 22 (e): Built on the last working update (Dec 16 b); updates are now actually served
+## Dec 22: case status "On Hold - Handed Over to India IM"; end-of-shift cases go to the Queue, manual transfer only
 
-**Base.** This package starts from the IVM-LOGIC zip of the seasonal-voice update (Dec 16 b) that was sent back. Its page is the same as the one every later update was built on (two blank lines apart), so all updates since then apply to it unchanged: On Hold – Handed over to India IM, no automatic hand-over at EOS, ⇄ Transfer cases for everyone without approval (the POC can receive cases), one pop-up per new owner, case status on the Severity line, a case moved by hand stays with its new owner until that person's EOS, the start-up guard, the save warning, and the saved-or-not check for manual transfers and the POC on duty (Dec 22 d).
+**On Hold - Handed Over to India IM** (case status, after Severity Verification; also for CSR only cases)
+- Choosing it stops the station SLA clock at once; it runs again from where it stopped as soon as the status is changed to
+  anything else. No alarm or checklist item is asked. Same behaviour as *On Hold - Severity Verification*; changing from
+  one hold status to another keeps the clock stopped. The time on hold is never counted against the SLA.
+- Case window, cases table, station tile (⏸), history and reports show it (*Paused (Handed Over to India IM)*).
+- The pause is now saved with the case (`sv: {at, by, s}`, `svE`), for this status and Severity Verification. Before, each
+  screen worked it out again after every update, so a status changed within a second of an update could count the time
+  on hold.
+- **Severity and Case status are always on the same line** in the case window, on every screen size (360 px and up).
 
-**The bug behind "it still goes back".** `streamlit_app.py` built the page once per server process and kept it in `st.cache_resource`, and `.streamlit/config.toml` turns file watching off. An update that replaced `web/im_logic.html` was therefore never served while the app kept running (the keep-awake job keeps it running): screens went on running an older page, with the older transfer code, even after each update. That is also why transfer requests waiting for approval still appeared.
+**End of shift: no automatic assignment**
+- When an agent reaches EOS, their open cases go to the **Queue**, whoever is online, and stay there until someone assigns
+  them with the normal transfer: *Transfer Details* in the case, or **⇄ Transfer cases** for several at once (every agent
+  can now tick the cases in the Queue there, besides their own). The same goes for the cases of an owner who is no longer on
+  the shift schedule.
+- The banner in the last hour of the shift moves the agent's cases to the Queue early (it used to split them between the
+  agents online).
+- Removed: the automatic split of hand-over cases, and the balancing that moved hand-over cases to an agent who signed in,
+  started their shift or came back from Unavailable. The sections below that describe them (Nov 13, Nov 15, Nov 24) are history.
+- The Queue card counts the cases that wait for a manual transfer and has **Show cases**. In a case from the Queue nobody is
+  preselected in *Transfer ownership*.
+- **Transfers need no approval any more**: every manual transfer (one case or several) happens at once, also while an Incident
+  Manager POC is on duty. The approval pop-up is gone. A request that was still waiting is carried out for the person who
+  asked, or dropped when the case has moved on.
+- Unchanged: a new case that arrives
+  while nobody is available still goes to the next available agent (round robin); the automatic *Unavailable · EOS* status,
+  attendance, alerts, saving and realtime updates.
+- Tests: `tests/dec22.js`.
 
-**Fixed.** The cached page is keyed by the size and modification time of `web/im_logic.html` and `web/shim.js` (`_page_sig()`, 2 small changes in `streamlit_app.py`; nothing else in the server changed). When those files change, the next run builds and serves the new page, and open pages reload themselves when idle, exactly as they already did after a reboot.
-
-**One reboot is still needed now** (Streamlit: Manage app → ⋮ → Reboot app), because the server running today has the old code in memory. After that, page updates are served by themselves. In the app, Settings shows **Version Dec 22 (e)**.
-
-**Unchanged:** `web/shim.js` and `.streamlit/config.toml` (byte for byte), realtime updates, saving, attendance log-in and alerts.
-
-## Dec 22 (d): Manual transfers and the POC on duty check that they were saved
-
-**Rechecked for conflicts with the removed automatic hand-over.** Nothing left from it moves a case back or changes the POC: the old hand-over is switched off (`HOQ_AUTO=false`, `XFER_APPROVAL=false`), and the end-of-shift check keeps a case moved by hand with its new owner until that person's EOS. The POC-on-duty code is identical to Dec 16 b (only the drop-down writes `config/cod`). So the change was made on screen, but its save was lost before it reached the database. An approved request is saved in two steps (the request, then the approval), which is why it still came through.
-
-**Fixed.** After ⇄ Transfer cases, the case window's Transfer, or a change of the Incident Manager POC, the page reads the saved copy back from the database after 4, 12 and 30 seconds:
-- if the change is there, nothing happens;
-- if it is not, the change is sent again (and shown again, if this screen had taken the old copy back);
-- if it still is not saved after the last try, a message says which case (or the POC) was not saved, and what the database has;
-- a newer change by someone else (another transfer, an end-of-shift move) is respected, never undone.
-
-**Checked** with the test server set to lose the first saves (`tests/live_transfer_ui.js`, real clicks): all three transfers and the POC were saved again by the check, and are there after a refresh and on a new screen.
-
-**Changed:** the page only (`tools/dec22d_patch.py`); Settings now shows **Version Dec 22 (d)**. **Unchanged:** `streamlit_app.py`, `web/shim.js`, `.streamlit/config.toml` (byte for byte), the "could not start" box, saving, realtime updates, attendance and alerts.
-
-## Dec 22 (c): Manual transfers and the POC on duty: the server must serve the new page
-
-**What was checked.** With real clicks (⇄ Transfer cases → tick → Transfer to → Transfer; the case window's Transfer; the Incident Manager POC drop-down), on two screens, then a refresh and a new screen (`tests/live_transfer_ui.js`): the new owners, the transfer in the case history and the POC on duty are all kept. No code left over from the removed automatic hand-over moves them back: it is switched off (`HOQ_AUTO=false`, `XFER_APPROVAL=false`), and the end-of-shift check keeps a case moved by hand with its new owner until that person's EOS.
-
-**Why it can still go back on your screens.** `streamlit_app.py` builds the page once per server process and keeps it (`_frontend`, cached). Since Dec 21 (b) only `web/im_logic.html` changed in each update, so a running app keeps serving the page it built when it last started, until it is rebooted. A sign of this: transfer requests waiting for approval still appear. The current page cannot create them any more (no approval since Dec 21 c), so those screens are running an older page.
-
-**What to do after uploading this update.** Streamlit Community Cloud → your app → **Manage app → ⋮ → Reboot app**. Then refresh every open screen once. In the app, **Settings** shows **Version Dec 22 (c)** under the title: a screen that does not show it is still on an older page.
-
-**Changed:** the version label in Settings (`tools/dec22c_patch.py`) and the new test `tests/live_transfer_ui.js`. **Unchanged:** `streamlit_app.py`, `web/shim.js`, `.streamlit/config.toml` (byte for byte), the "could not start" box, saving, realtime updates, attendance and alerts.
-
-## Dec 22 (b): Saving checked against the seasonal-voice update (Dec 16 b); clear warning when saves are refused
-
-**Compared with Dec 16 b.** The server (`streamlit_app.py`), the connection script (`web/shim.js`) and `.streamlit/config.toml` are byte for byte the Dec 16 b files. The page's saving code (`queueSave`, the list of saved fields, the write queue, the cached first copy) is the same as Dec 16 b; the only additions are new saved fields. So the code that writes to MongoDB has not changed since the last working version.
-
-**What does make everything go back on refresh.** When MongoDB answers but refuses changes (for example, the free Atlas tier is full at 512 MB, or the database user is read-only), every change is held in the browser and retried. The small badge at the bottom-left says "⏳ Reconnecting to the database…", which looks like a short outage. A refresh then drops the held changes and the page shows the last saved state. This was reproduced with the test server: every refused edit and the case history were gone after a refresh, exactly as reported.
-
-**Changes.**
-- When saves have been held back for about 2 minutes, a red banner at the top says that changes are not reaching the database and asks not to refresh. A refresh during that time asks for confirmation first.
-- A case transferred by hand from the Queue now also carries the manual-transfer mark (`credit.manTo`) that every screen understands, including any screen still open on an older version.
-
-**What to check in MongoDB Atlas.** Cluster → Metrics or Collections: storage used (the free M0 tier stops accepting writes at 512 MB). Database Access: the app's user needs "Read and write to any database" (or readWrite on the app's database). In the app's sidebar, "Show document counts" shows how much is stored.
-
-**Unchanged:** `streamlit_app.py`, `web/shim.js`, `.streamlit/config.toml`, the "could not start" box, saving, realtime updates, attendance and alerts. The page was changed with `tools/dec22b_patch.py`.
-
-## Dec 22: A transferred case is saved and stays with its new owner
-
-**What went wrong.** After a transfer by hand the case went back to the Queue. The note that keeps a hand-moved case with its new owner until that person's end of shift (`mh`, Dec 21 d) was kept only on the screen that made the transfer; it was never saved. The screen that runs the end-of-shift check for everyone did not have it, so it moved the case back to the Queue. This happened when the new owner was on shift but not signed in yet, or the case had no owner before it went to the Queue.
-
-**Fixed.**
-- `mh` is saved with the case like every other field, so every screen respects it.
-- A case moved by hand to someone who is not on the shift schedule (so there is no end of shift to wait for) stays with them until someone moves it.
-- The case still goes to the Queue at the new owner's own end of shift.
-
-**Checked live** with two screens and the test server (`tests/live_transfer.js`):
-- After ⇄ Transfer cases and the case window's Transfer, the other screen sees the new owner.
-- After a refresh the cases are still with the new owner, and the transfer is in the case history.
-- A screen opened afterwards shows the same.
-- A case moved to someone on shift who has not signed in yet stays with them, even while another screen runs the end-of-shift check.
-
-**Unchanged:** the start-up files (`streamlit_app.py`, `web/shim.js`, `.streamlit/config.toml`, byte for byte), the "could not start" box, saving, realtime updates, attendance and alerts. The page was changed with `tools/dec22_patch.py`.
-
-## Dec 21 (c): Anyone transfers cases, no approval, the POC included
-
-- **No approval.** Anyone can transfer cases straight away: agents, the Incident Manager POC and managers alike.
-- **One button for everyone:** ⇄ Transfer cases (above the case list):
-  1. Tick one or many open cases, anyone's. There are shortcuts: "Select all on this page", and "☑ Select the N cases in the Queue" for the cases left in the Queue after an end of shift.
-  2. Choose **Transfer to**: a person, or "Next available agent (for each case)".
-  3. Click **Transfer N case(s)**.
-- **The POC can receive cases.** The Incident Manager POC is in the "Transfer to" list and in the case window's list, marked "(Incident Manager POC)".
-- **One pop-up per new owner,** listing all their cases ("3 cases transferred to you").
-- **Old requests:** a transfer request that was still waiting from before is closed when its case is transferred.
-- **The case window:** its Transfer moves the case at once too.
-- **The case stays until the new owner's end of shift.** A transferred case stays with its new owner until that person reaches their own end of shift, and only then goes back to the Queue. This holds even for someone whose shift has not started yet, for the POC, and for a case that came from the Queue with no owner history (each transfer by hand is recorded on the case for this, `mh`; `tools/dec21d_patch.py`). Someone else's end of shift does not move it.
-- **Unchanged:** the Dec 21 (b) start-up code (the "could not start" box), the server, the connection and its settings, saving, realtime updates, attendance and alerts.
-- **For testing only:** the approval flow is still in the code but switched off. Only the older automated tests (`feature_checks.js`, `dec19.js`) switch it on, to keep checking it. There is no setting for it in the app.
-
-The page was changed with `tools/dec21c_patch.py`. Tests: `tests/dec21.js`.
-
-## Dec 21 (b): Back to the Dec 16 (b) start-up; a box instead of a blank page
-
-I compared everything that changed since Dec 16 (b), the last version that opened for you.
-
-- **Server and connection (`streamlit_app.py`, `web/shim.js`, `.streamlit/config.toml`):** these are now **exactly as in Dec 16 (b)**. The Dec 19 (c) and Dec 21 start-up changes are taken out: the compressed first copy of the data (`bootz`), the unpacking in the browser, and the websocket compression setting. They were the only changes to how the app starts and connects. The first copy of the data is sent the way it was before.
-- **The page (`web/im_logic.html`):** it keeps the features asked for since then:
-  - "On Hold - Handed over to India IM" (Dec 19);
-  - ⇄ Assign cases for the IM on duty, with one pop-up per new owner (Dec 19 b);
-  - Case status on the Severity line (Dec 19 c).
-
-  These were checked against a copy of the Dec 16 (b) page rebuilt from it. Both parse the same way (same JavaScript level). With 1,500 cases and an end of shift for 10 agents, drawing and the EOS check take the same time in both. A signed-in manager and agent open normally with 1,000 cases. The full test suite gives the same results.
-- **New: a start-up guard.** If the page ever fails to start (a script error while loading, or it never gets going), it shows a box, "IVM•LOGIC could not start", with the reason and a **Try again** button, instead of a blank page. A screenshot of that box shows exactly what went wrong. Once the app is running, the guard does nothing (`tools/dec21b_patch.py`).
-- **If the page stays white with no box,** the page never reached the browser. That means Streamlit itself is not serving it: the app is asleep or restarting on Streamlit Community Cloud, the deployment failed, or the database connection is down. The Streamlit app's logs (Manage app) show which.
-
-## Dec 19 (c): Case status on the Severity line; faster opening
-
-**Case window:** "Case status" now sits on the same line as Severity: High priority · Case ID · Severity · Case status. A long status is cut with "…" (the full status shows when you hover). On a phone the row still wraps.
-
-**Why opening was slow, and what changed.**
-- **The page itself** opens in about half a second; once open, the app uses very little processor time.
-- **The first answer from the server was the slow part.** It carries a copy of all the data (up to the newest 1,000 cases with their history, activity, schedules and so on), and it was sent as plain text over Streamlit's connection. In a test with 1,000 cases it was **5.8 MB**.
-- **That copy is now compressed** on the server (gzip) and unpacked in the browser: 5.8 MB became 0.17 MB in that test. Real data usually shrinks about 10 times. A copy under 200 KB, and a browser without the unpacking feature, work exactly as before. If unpacking fails, the app reads the data the normal way.
-- **Every message is compressed too:** `.streamlit/config.toml` turns on `enableWebsocketCompression`, so every later message between the browser and the server is also compressed.
-- **Unchanged:** the data, saving, realtime updates, attendance and alerts. The browser still keeps its own copy, so later openings start at once.
-
-Changed files: `web/im_logic.html` (`tools/dec19c_patch.py`), `streamlit_app.py`, `web/shim.js` and `.streamlit/config.toml` (`tools/dec19c_speed_patch.py`).
-
-## Dec 19 (b): The IM on duty assigns several cases at once (no Hand-over queue panel)
-
-- **No panel:** the #hand-over-queue panel above the list is gone. At EOS an agent's open cases still go to the **Queue** (owner "Queue"). They are not dealt out automatically, and they show in the case list. The Queue strip says they are waiting for the IM on duty.
-- **The IM on duty assigns them:** the button above the case list reads **⇄ Assign cases**. Click it, then:
-  1. Tick the cases, one by one, with **Select all on this page**, or with **☑ Select the N cases in the Queue**.
-  2. Choose the **New case owner**.
-  3. Click **Assign N case(s)**.
-
-  The cases move at once (no approval needed, since the IM on duty is the approver), and any waiting request for them is closed. With no IM on duty set, managers use the usual ⇄ Transfer cases bar, which moves cases straight away.
-- **One pop-up:** the new owner gets a single pop-up for all the cases assigned to them ("3 cases assigned to you"), listing every case number and who assigned them, not one pop-up per case.
-- **Agents can still ask for a Queue case:** "⇄ Transfer cases", tick it, then choose themselves. That needs the IM on duty's approval, as any transfer.
-- **Unchanged:** transfers by agents (with approval), new cases, Customer Hold, reminders, alerts, realtime saving and attendance.
-
-The page was changed directly with `tools/dec19b_patch.py`.
-
-Tests: `tests/dec19.js`.
-
-## Dec 19: "On Hold - Handed over to India IM"; the Hand-over queue (no automatic hand-over at EOS)
-
-**New case status: On Hold - Handed over to India IM.** It is in the case status list for IM and CSR cases, right after "On Hold - Severity Verification", and works the same way:
-- Choosing it pauses the station clock (the SLA duration) at once. The case shows "⏸ … · station clock paused" with a "▶ Resume now" button.
-- Changing the status to anything else starts the clock again from where it stopped. Time on hold is never counted against the SLA.
-- Going straight from Severity Verification to India IM (or back) keeps a single pause; only the reason changes, and that is logged.
-- A status that arrives from another screen, a bulk upload or the PET sync pauses and resumes the clock too. Closing the case ends the hold.
-
-**No automatic hand-over at EOS: the Hand-over queue.**
-- **At EOS:** when an agent reaches end of shift, or leaves the shift schedule, their open cases go to the Hand-over queue instead of being dealt out to the agents online. An agent can also move their cases there themselves before EOS ("Move my N open cases to the Hand-over queue now").
-- **Sharing off:** hand-over cases are no longer shared out again when someone signs in or comes back from Unavailable.
-- **The #hand-over-queue panel:** a Slack-style panel at the top of the page. Each message shows who handed the case over and when, the case (click to open it), and any pending request.
-- **The IM on duty** (the Incident Manager POC) picks a person under "Assign to…" and clicks **Assign**. The person gets the usual assignment notice.
-- **Anyone else** clicks **🙋 Request this case**. The request reaches the IM on duty as a "⇄ Transfer approval needed" card, the same Slack-style card as any other transfer, and also shows in the queue. **Approve** moves the case to the person who asked; **Reject** leaves it in the queue. The person who asked can withdraw the request.
-- **No IM on duty:** a manager assigns and approves.
-- **Unchanged:** new cases (owned by the person who enters them), transfers by hand from the case window, Customer Hold, reminders and alerts.
-- **For testing only:** the old automatic hand-over is still in the code but switched off. Only the older automated tests (`feature_checks.js`, `sla_profiles_queue.js`) switch it on, to keep checking it. There is no setting for it in the app.
-
-Tests: `tests/dec19.js`.
+**Reminders lost after a reload (fixed, `web/shim.js`)**
+- A page that reloaded while the server was busy could miss its first answer. It asked only once, so it stayed on its stored
+  copy and never sent the changes still waiting in the browser. It now asks again (every 2 s, later 5 s) until it is answered.
+- A change that waited more than 2 minutes (connection lost, page reloaded) was dropped when its reminders were saved together
+  with a plain field, such as the agent's first update of the day. The reminders and other list fields are now always sent
+  (kept up to 7 days and merged by the server); the plain fields of such an old change are still left out.
+- Tests: `tests/shim_outbox_keep.js`, `tests/live_stress.js`.
 
 ## Dec 16 (b): New Year voice in sync, clean sound, the year said in words
 
@@ -2408,7 +2301,7 @@ The schedule that was overwritten must be uploaded again once, after this update
   - A CSR only case has no CE arrival time, maintenance window, Lift / Cabling/HOD tick boxes or revisit, and those
     are not asked for when closing.
   - Its statuses are Ordered, Escalated, Shipped and Delivered, and the case shows a "CSR only" tag.
-- **Manual transfers need the coordinator on duty's approval.**
+- **Manual transfers need the coordinator on duty's approval.** (removed Dec 22)
   - A transfer made by hand (Transfer, Next available, or several ticked cases) becomes a request kept with the case
     (field `xreq`). The case shows "⏳ Waiting for approval", and the person who asked can cancel it.
   - The coordinator on duty gets a notice (bottom right, with a sound) listing each request with Approve, Reject and
