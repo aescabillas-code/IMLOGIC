@@ -1453,10 +1453,18 @@ def absorb(bridge: Bridge, prev: Optional[Dict[str, Any]], value: Optional[Dict[
 BUILD = ""                     # build of the page being served (set by build_frontend)
 
 
-def _frontend():
-    """(page directory, build) — cached once per server process by main()."""
+def _frontend(sig: str = ""):
+    """(page directory, build) — cached by main() for as long as the page files stay the same (sig)."""
     d = build_frontend()
     return d, BUILD
+
+
+def _page_sig() -> str:
+    """Size and modification time of the page files: changes when an update replaces them."""
+    try:
+        return "|".join(f"{q.stat().st_mtime_ns}:{q.stat().st_size}" for q in (ROOT / "web" / "im_logic.html", ROOT / "web" / "shim.js"))
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def build_frontend() -> str:
@@ -1557,7 +1565,11 @@ def main() -> None:
     # Dec 3 (c): the build is read from the cached build on every run. Streamlit runs this whole file again now and then;
     # BUILD was then blank, the app's frame got another key and Streamlit rebuilt it: a white screen, then a reload.
     global BUILD
-    fe = st.cache_resource(show_spinner=False)(_frontend)()
+    # Dec 22 (e): the cached page is keyed by the page files' size and modification time. It used to be built once per
+    # server process, and with file watching off (config.toml) an update of web/im_logic.html was never served until the app
+    # was rebooted: screens kept running an older page. Now a changed page is served on the next run, and open pages reload
+    # themselves when idle (see "build" in shim.js), as they already did after a reboot.
+    fe = st.cache_resource(show_spinner=False, max_entries=1)(_frontend)(_page_sig())
     BUILD = fe[1]
     component = components.declare_component("pet_station", path=fe[0])
 

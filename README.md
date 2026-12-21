@@ -171,6 +171,18 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 22 (e): Built on the last working update (Dec 16 b); updates are now actually served
+
+**Base.** This package starts from the IVM-LOGIC zip of the seasonal-voice update (Dec 16 b) that was sent back. Its page is the same as the one every later update was built on (two blank lines apart), so all updates since then apply to it unchanged: On Hold – Handed over to India IM, no automatic hand-over at EOS, ⇄ Transfer cases for everyone without approval (the POC can receive cases), one pop-up per new owner, case status on the Severity line, a case moved by hand stays with its new owner until that person's EOS, the start-up guard, the save warning, and the saved-or-not check for manual transfers and the POC on duty (Dec 22 d).
+
+**The bug behind "it still goes back".** `streamlit_app.py` built the page once per server process and kept it in `st.cache_resource`, and `.streamlit/config.toml` turns file watching off. An update that replaced `web/im_logic.html` was therefore never served while the app kept running (the keep-awake job keeps it running): screens went on running an older page, with the older transfer code, even after each update. That is also why transfer requests waiting for approval still appeared.
+
+**Fixed.** The cached page is keyed by the size and modification time of `web/im_logic.html` and `web/shim.js` (`_page_sig()`, 2 small changes in `streamlit_app.py`; nothing else in the server changed). When those files change, the next run builds and serves the new page, and open pages reload themselves when idle, exactly as they already did after a reboot.
+
+**One reboot is still needed now** (Streamlit: Manage app → ⋮ → Reboot app), because the server running today has the old code in memory. After that, page updates are served by themselves. In the app, Settings shows **Version Dec 22 (e)**.
+
+**Unchanged:** `web/shim.js` and `.streamlit/config.toml` (byte for byte), realtime updates, saving, attendance log-in and alerts.
+
 ## Dec 22 (d): Manual transfers and the POC on duty check that they were saved
 
 **Rechecked for conflicts with the removed automatic hand-over.** Nothing left from it moves a case back or changes the POC: the old hand-over is switched off (`HOQ_AUTO=false`, `XFER_APPROVAL=false`), and the end-of-shift check keeps a case moved by hand with its new owner until that person's EOS. The POC-on-duty code is identical to Dec 16 b (only the drop-down writes `config/cod`). So the change was made on screen, but its save was lost before it reached the database. An approved request is saved in two steps (the request, then the approval), which is why it still came through.
