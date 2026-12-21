@@ -198,8 +198,10 @@
     var r = (d.args || {}).reply || {};
     if (!r.bootz) return;
     var z = r.bootz; delete r.bootz; ZQ = [];
-    var go = function () { var q = ZQ; ZQ = null; onRender(ev); q.forEach(function (e) { zin(e); if (!ZQ) onRender(e); }); };
-    try { if (typeof DecompressionStream !== 'function') throw 0; unz(z).then(function (o) { r.boot = o; }, function () {}).then(go); } catch (e) { go(); }
+    var done = false, go = function () { if (done) return; done = true; var q = ZQ || []; ZQ = null; try { onRender(ev); } catch (e) {} q.forEach(function (e) { try { zin(e); if (!ZQ) onRender(e); } catch (x) {} }); };
+    /* Dec 21: never wait more than 4 s for the unpacking; without it the app reads the data the normal way */
+    setTimeout(go, 4000);
+    try { if (typeof DecompressionStream !== 'function') throw 0; unz(z).then(function (o) { if (!done) r.boot = o; }, function () {}).then(go, go); } catch (e) { go(); }
     ev.__zq = 1;
   }, true);
   window.addEventListener('message', function (ev) { if (!ev.__zq) onRender(ev); });
