@@ -171,6 +171,44 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 22 (d): Manual transfers and the POC on duty check that they were saved
+
+**Rechecked for conflicts with the removed automatic hand-over.** Nothing left from it moves a case back or changes the POC: the old hand-over is switched off (`HOQ_AUTO=false`, `XFER_APPROVAL=false`), and the end-of-shift check keeps a case moved by hand with its new owner until that person's EOS. The POC-on-duty code is identical to Dec 16 b (only the drop-down writes `config/cod`). So the change was made on screen, but its save was lost before it reached the database. An approved request is saved in two steps (the request, then the approval), which is why it still came through.
+
+**Fixed.** After ⇄ Transfer cases, the case window's Transfer, or a change of the Incident Manager POC, the page reads the saved copy back from the database after 4, 12 and 30 seconds:
+- if the change is there, nothing happens;
+- if it is not, the change is sent again (and shown again, if this screen had taken the old copy back);
+- if it still is not saved after the last try, a message says which case (or the POC) was not saved, and what the database has;
+- a newer change by someone else (another transfer, an end-of-shift move) is respected, never undone.
+
+**Checked** with the test server set to lose the first saves (`tests/live_transfer_ui.js`, real clicks): all three transfers and the POC were saved again by the check, and are there after a refresh and on a new screen.
+
+**Changed:** the page only (`tools/dec22d_patch.py`); Settings now shows **Version Dec 22 (d)**. **Unchanged:** `streamlit_app.py`, `web/shim.js`, `.streamlit/config.toml` (byte for byte), the "could not start" box, saving, realtime updates, attendance and alerts.
+
+## Dec 22 (c): Manual transfers and the POC on duty: the server must serve the new page
+
+**What was checked.** With real clicks (⇄ Transfer cases → tick → Transfer to → Transfer; the case window's Transfer; the Incident Manager POC drop-down), on two screens, then a refresh and a new screen (`tests/live_transfer_ui.js`): the new owners, the transfer in the case history and the POC on duty are all kept. No code left over from the removed automatic hand-over moves them back: it is switched off (`HOQ_AUTO=false`, `XFER_APPROVAL=false`), and the end-of-shift check keeps a case moved by hand with its new owner until that person's EOS.
+
+**Why it can still go back on your screens.** `streamlit_app.py` builds the page once per server process and keeps it (`_frontend`, cached). Since Dec 21 (b) only `web/im_logic.html` changed in each update, so a running app keeps serving the page it built when it last started, until it is rebooted. A sign of this: transfer requests waiting for approval still appear. The current page cannot create them any more (no approval since Dec 21 c), so those screens are running an older page.
+
+**What to do after uploading this update.** Streamlit Community Cloud → your app → **Manage app → ⋮ → Reboot app**. Then refresh every open screen once. In the app, **Settings** shows **Version Dec 22 (c)** under the title: a screen that does not show it is still on an older page.
+
+**Changed:** the version label in Settings (`tools/dec22c_patch.py`) and the new test `tests/live_transfer_ui.js`. **Unchanged:** `streamlit_app.py`, `web/shim.js`, `.streamlit/config.toml` (byte for byte), the "could not start" box, saving, realtime updates, attendance and alerts.
+
+## Dec 22 (b): Saving checked against the seasonal-voice update (Dec 16 b); clear warning when saves are refused
+
+**Compared with Dec 16 b.** The server (`streamlit_app.py`), the connection script (`web/shim.js`) and `.streamlit/config.toml` are byte for byte the Dec 16 b files. The page's saving code (`queueSave`, the list of saved fields, the write queue, the cached first copy) is the same as Dec 16 b; the only additions are new saved fields. So the code that writes to MongoDB has not changed since the last working version.
+
+**What does make everything go back on refresh.** When MongoDB answers but refuses changes (for example, the free Atlas tier is full at 512 MB, or the database user is read-only), every change is held in the browser and retried. The small badge at the bottom-left says "⏳ Reconnecting to the database…", which looks like a short outage. A refresh then drops the held changes and the page shows the last saved state. This was reproduced with the test server: every refused edit and the case history were gone after a refresh, exactly as reported.
+
+**Changes.**
+- When saves have been held back for about 2 minutes, a red banner at the top says that changes are not reaching the database and asks not to refresh. A refresh during that time asks for confirmation first.
+- A case transferred by hand from the Queue now also carries the manual-transfer mark (`credit.manTo`) that every screen understands, including any screen still open on an older version.
+
+**What to check in MongoDB Atlas.** Cluster → Metrics or Collections: storage used (the free M0 tier stops accepting writes at 512 MB). Database Access: the app's user needs "Read and write to any database" (or readWrite on the app's database). In the app's sidebar, "Show document counts" shows how much is stored.
+
+**Unchanged:** `streamlit_app.py`, `web/shim.js`, `.streamlit/config.toml`, the "could not start" box, saving, realtime updates, attendance and alerts. The page was changed with `tools/dec22b_patch.py`.
+
 ## Dec 22: A transferred case is saved and stays with its new owner
 
 **What went wrong.** After a transfer by hand the case went back to the Queue. The note that keeps a hand-moved case with its new owner until that person's end of shift (`mh`, Dec 21 d) was kept only on the screen that made the transfer; it was never saved. The screen that runs the end-of-shift check for everyone did not have it, so it moved the case back to the Queue. This happened when the new owner was on shift but not signed in yet, or the case had no owner before it went to the Queue.
