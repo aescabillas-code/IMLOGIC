@@ -171,6 +171,23 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 22: A transferred case is saved and stays with its new owner
+
+**What went wrong.** After a transfer by hand the case went back to the Queue. The note that keeps a hand-moved case with its new owner until that person's end of shift (`mh`, Dec 21 d) was kept only on the screen that made the transfer; it was never saved. The screen that runs the end-of-shift check for everyone did not have it, so it moved the case back to the Queue. This happened when the new owner was on shift but not signed in yet, or the case had no owner before it went to the Queue.
+
+**Fixed.**
+- `mh` is saved with the case like every other field, so every screen respects it.
+- A case moved by hand to someone who is not on the shift schedule (so there is no end of shift to wait for) stays with them until someone moves it.
+- The case still goes to the Queue at the new owner's own end of shift.
+
+**Checked live** with two screens and the test server (`tests/live_transfer.js`):
+- After ⇄ Transfer cases and the case window's Transfer, the other screen sees the new owner.
+- After a refresh the cases are still with the new owner, and the transfer is in the case history.
+- A screen opened afterwards shows the same.
+- A case moved to someone on shift who has not signed in yet stays with them, even while another screen runs the end-of-shift check.
+
+**Unchanged:** the start-up files (`streamlit_app.py`, `web/shim.js`, `.streamlit/config.toml`, byte for byte), the "could not start" box, saving, realtime updates, attendance and alerts. The page was changed with `tools/dec22_patch.py`.
+
 ## Dec 21 (c): Anyone transfers cases, no approval, the POC included
 
 - **No approval.** Anyone can transfer cases straight away: agents, the Incident Manager POC and managers alike.
