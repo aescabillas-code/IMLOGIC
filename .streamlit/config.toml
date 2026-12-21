@@ -6,9 +6,6 @@ runOnSave = false
 # finds its own session again when it comes back, instead of a new one: no white screen and no reload of the app.
 # (Streamlit's default keeps a disconnected session for only 2 minutes.)
 disconnectedSessionTTL = 7200
-# Dec 21: websocket compression stays OFF (Streamlit's default). With it on (Dec 19 c), some networks/browsers could not
-# connect at all: a white page. The big first copy of the data is compressed by the app itself instead (streamlit_app.py).
-enableWebsocketCompression = false
 
 [browser]
 gatherUsageStats = false
