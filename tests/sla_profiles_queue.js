@@ -8,7 +8,6 @@ const SHOTS = process.env.SHOTS || '/home/claude/build';
   const errs = []; p.on('pageerror', e => errs.push(String(e)));
   await p.route(/^https?:/, r => r.abort());
   await p.goto('file://' + path.join(__dirname, '..', 'web', 'im_logic.html')); await p.waitForTimeout(2500);
-  await p.evaluate(() => { HOQ_AUTO = true; });   // Dec 19: automatic EOS hand-over is off in the app (Hand-over queue, tests/dec19.js); this older test keeps checking that algorithm
   // team: Ann ended her shift 2 min ago, Ben starts in 3 hours, Cy is on shift but Unavailable; Jeff is the manager
   await p.evaluate(() => {
     const T = m => { m = ((m % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }, n = minOf(simNow());
@@ -63,23 +62,24 @@ const SHOTS = process.env.SHOTS || '/home/claude/build';
     return { own: c.owner, q: c.qho, held: holdActive(c), st: c.cstatus, log: c.log[0].details, strip: (document.getElementById('q-strip') || {}).innerText || '' };
   });
   ok(r.own === 'Queue' && r.q && r.q.from === 'Ann Old' && r.held && r.st === 'Customer Hold', 'Customer Hold case at its owner\'s EOS with nobody available goes to the Queue (still on hold) ' + JSON.stringify([r.own, r.q]));
-  ok(/reached end of shift \(EOS\) and no agent is available: case moved to the Queue/.test(r.log), 'the history says why it is in the Queue');
+  ok(/reached end of shift \(EOS\).*: case moved to the Queue, to be assigned by manual transfer/.test(r.log), 'the history says why it is in the Queue');
   ok(/^\s*2\s+⏳ cases are waiting in the Queue/.test(r.strip) && !/HOLD-1|NEW-1/.test(r.strip), 'the Queue under the station tiles shows only how many cases wait (no case numbers) ' + JSON.stringify(r.strip));
   await p.evaluate(() => { const q = document.getElementById('q-strip'); if (q) q.scrollIntoView({ block: 'center' }); });
   await p.screenshot({ path: SHOTS + '/s18_queue.png' });
   r = await p.evaluate(async () => { pers('Cy Busy').status = 'available'; pers('Cy Busy').availAt = Date.now(); await new Promise(r => setTimeout(r, 2500)); const c = getCase('HOLD-1'), n = getCase('NEW-1'); return { own: c.owner, q: c.qho, ho: isHo(c), log: c.log[0].details, nown: n.owner, ncred: n.credit && n.credit.n, strip: (document.getElementById('q-strip') || {}).innerText || '' }; });
-  ok(r.own === 'Cy Busy' && !r.q && r.ho, 'as soon as an agent is on shift and available, the queued EOS case is assigned to them (as a hand-over case) ' + JSON.stringify([r.own, r.q, r.ho]));
-  ok(/Case waited in the Queue/.test(r.log), 'the history says it came from the Queue: ' + r.log);
+  ok(r.own === 'Queue' && r.q && !r.ho, 'when an agent becomes available the EOS case stays in the Queue (manual transfer only, Dec 22) ' + JSON.stringify([r.own, r.q, r.ho]));
+  { const m = await p.evaluate(async () => { doTransfer('HOLD-1', 'Cy Busy'); await new Promise(r => setTimeout(r, 2500)); const c = getCase('HOLD-1'); return { own: c.owner, q: c.qho, ho: isHo(c), log: c.log[0].details, held: holdOn(c), strip: (document.getElementById('q-strip') || {}).innerText || '' }; });
+    ok(m.own === 'Cy Busy' && !m.q && m.ho && m.held && /^Transferred by .*Queue → Cy Busy/.test(m.log), 'transferred by hand it goes to the person chosen, as a hand-over case, still on hold: ' + m.log); r.strip = m.strip; }
   ok(r.nown === 'Cy Busy' && r.ncred === 'Cy Busy', 'the queued new case is assigned too (counts as a new case for them)');
   ok(r.strip === '', 'the Queue strip disappears when it is empty');
   // owner no longer on the schedule
   r = await p.evaluate(async () => { const c = mkCase('GONE-1', 'Left Company', {}); c.credit = { n: 'Left Company', at: Date.now() - 36e5 }; CASES.push(c); await new Promise(r => setTimeout(r, 2500)); return { own: c.owner, log: c.log[0].details }; });
-  ok(r.own === 'Cy Busy' && /no longer on the shift schedule/.test(r.log), 'a case whose owner is no longer on the shift schedule is handed over too (it could never reach that owner\'s EOS) ' + r.own);
+  ok(r.own === 'Queue' && /no longer on the shift schedule/.test(r.log), 'a case whose owner is no longer on the shift schedule goes to the Queue too (it could never reach that owner\'s EOS) ' + r.own);
   r = await p.evaluate(async () => { const c = mkCase('MGR-1', 'Jeff Bote', {}); CASES.push(c); await new Promise(r => setTimeout(r, 2000)); return c.owner; });
   ok(r === 'Jeff Bote', 'a case held by a manager is not moved');
-  // hand-over with someone online at EOS is unchanged
+  // with someone online at EOS: also to the Queue (Dec 22)
   r = await p.evaluate(async () => { const c = mkCase('EOS-2', 'Ann Old', {}); c.credit = { n: 'Ann Old', at: Date.now() - 36e5 }; CASES.push(c); await new Promise(r => setTimeout(r, 2000)); return [c.owner, !!c.qho]; });
-  ok(r[0] === 'Cy Busy' && !r[1], 'with an agent online at EOS the case goes straight to them (no Queue)');
+  ok(r[0] === 'Queue' && r[1], 'with an agent online at EOS the case still goes to the Queue, not to them');
 
   // ---------- attendance log-in time ----------
   r = await p.evaluate(() => {

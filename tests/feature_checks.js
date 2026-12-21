@@ -47,18 +47,64 @@ function client(me) {
   ctx.window = ctx;
   vm.runInContext(shim, ctx);
   vm.runInContext(app, ctx);
+  // Dec 22: the automatic sharing of hand-over cases was removed; the older sections below may still call it, as a no-op
+  vm.runInContext('var hoLoad=hoOpen,BALDONE={},BAL_LAST_ST="",rebalanceEos=()=>0,balanceOnSignIn=()=>0,balanceJoiners=()=>0,balanceCatchUp=()=>0,balWho=()=>"";', ctx);
   // test data: the app ships without a team until a schedule is uploaded; these checks use this sample team
   vm.runInContext("STAFF=" + JSON.stringify(SAMPLE_TEAM) + ";STAFF.forEach(p=>{p.sch=mkSch(p)});ensureMgrs(STAFF);", ctx);
   // the app always opens on the profile page and does not restore a saved profile; the test signs in as `me` directly
   vm.runInContext('ME=' + JSON.stringify(me) + ';applyMe();', ctx);
-  // Dec 19: the automatic hand-over at EOS is off (Hand-over queue, tests/dec19.js); these older checks keep testing that algorithm
-  vm.runInContext('HOQ_AUTO=true;XFER_APPROVAL=true;', ctx);   // Dec 21 (c): transfers need no approval now (tests/dec21.js); these older checks keep testing the approval flow
   return { ctx, run: c => vm.runInContext(c, ctx), els };
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 let FAILS = 0;
-const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : '  ' + (extra || ''))); if (!ok) FAILS++; };
+// Dec 22: checks of rules that no longer exist (hand-over cases split between the agents online, balancing at sign-in, cases
+// leaving the Queue on their own). The rules that replaced them are checked in tests/dec22.js and tests/rules_conflict_check.js.
+const RETIRED = new Set([
+ "at EOS the cases are handed over at once to the agents on shift, evenly",
+ "the cases are shared evenly between everyone on shift",
+ "someone near EOS does not receive hand-overs",
+ "the banner lists only the agents on shift now",
+ "a manual hand-over is shared evenly between the agents on shift, never to someone off shift",
+ "45 minutes before EOS the agent is offered a hand-over to the next agent",
+ "the second click hands all open cases to the agent on shift",
+ "a new agent in mid-shift is given cases until the workload is even",
+ "the newest untouched cases moved first (BL-5 down to BL-2)",
+ "balanced cases are marked so they are never balanced again",
+ "no alarm or acknowledge window for a balanced case",
+ "a balanced case is still handed over at the owner's EOS",
+ "every hand-over case of the busy agents was worked on, yet the signed-in agent is filled up evenly",
+ "her 6 new cases are on top of the hand-over share (not counted, not moved)",
+ "with nobody else online the banner says the cases go to the Queue at EOS (Nov 24)",
+ "a hand-over by hand with nobody online keeps the cases with the owner, marked to go out",
+ "they are not given to off-shift or near-EOS agents",
+ "the queue goes to the next available agents on shift, evenly",
+ "EOS hand-over goes only to the agent on shift",
+ "hand-over is not limited by who held the case before",
+ "sign-in balancing fills the new agent up evenly (4/4/4 hand-over cases)",
+ "cases that were hers before go back to her first",
+ "the rules are written down in the code",
+ "once available with no hand-over since sign-in, she gets an equal share from the agents who have cases (4/4/4)",
+ "it happens once per sign-in (no balancing every time)",
+ "an agent below the round limit is filled up evenly even after one hand-over (4/4/4)",
+ "an agent tagged as coordinator also gets hand-over cases after signing in (4/4/4)",
+ "100 cases ÷ 4 available agents = 25 each",
+ "new cases are on top, not part of the share",
+ "the case history has a plain hand-over line (no math)",
+ "one more available agent: 100 ÷ 5 = 20 each (she gets 5 from each)",
+ "her new cases stayed with Amy (5 new + 20 hand-over)",
+ "a late agent gets the share of the open hand-over cases: 80 ÷ 6 = 13 (a giver with none open is skipped)",
+ "the next check (30 s later) gives her the share once cases can move",
+ "when an agent's shift starts she gets her share at once, without her own browser open (30 ÷ 4 = 7)",
+ "the agent ending in 3 hours gives first (down to the share), then the busiest",
+ "new cases still stay with the agent who received them",
+ "the move is logged as a plain line in Case History",
+ "back from Unavailable: balanced again straight away",
+ "signing in on shift counts as becoming available too",
+ "a late end-of-shift hand-over says when the shift ended and that nobody was available then",
+ "... and no balancing runs on it"
+]);
+const check = (name, ok, extra) => { if (RETIRED.has(name)) { console.log('SKIP (rule removed Dec 22) ' + name); return; } console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : '  ' + (extra || ''))); if (!ok) FAILS++; };
 const J = s => JSON.parse(s);
 let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
 
@@ -338,7 +384,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   check('a transferred case stays in the first agent\'s daily count', A.run("credOf(CASES[0]).n")===A.run("__o")&&A.run("dayN(__o,simNow())")>=1);
 
   // ---------- statuses, same-case-number merge, daily trend ----------
-  check('case statuses are Ongoing, Pending, Monitoring, Customer Hold, On Hold - Severity Verification (Dec 10), On Hold - Handed over to India IM (Dec 19), then FE Name, Tracking Number, Service Window, Scheduled, TR2, Resolved, Canceled', JSON.stringify(A.run("CSTAT"))===JSON.stringify(['Ongoing','Pending','Monitoring','Customer Hold','On Hold - Severity Verification','On Hold - Handed over to India IM','FE Name','Tracking Number','Service Window','Scheduled','TR2','Resolved','Canceled']));
+  check('case statuses are Ongoing, Pending, Monitoring, Customer Hold, On Hold - Severity Verification (Dec 10), On Hold - Handed Over to India IM (Dec 22), then FE Name, Tracking Number, Service Window, Scheduled, TR2, Resolved, Canceled', JSON.stringify(A.run("CSTAT"))===JSON.stringify(['Ongoing','Pending','Monitoring','Customer Hold','On Hold - Severity Verification','On Hold - Handed Over to India IM','FE Name','Tracking Number','Service Window','Scheduled','TR2','Resolved','Canceled']));
   check('a legacy "Scheduled TR2" status is read as Scheduled', A.run("cx({cstatus:'Scheduled TR2'}).cstatus")==='Scheduled');
   A.run("ACCOUNTS=['Account A','Account Z'];BKM=bkParse([['Case Type','Case Number','Account Name','Received on PET Queue','SFDC Case ID(s)','Model Number'],['Aruba','AR-5000','Account A','2026-11-10 09:30','5001','' ],['Aruba','AR-5000','Account A','2026-11-10 09:30','5002','AP-635'],['Aruba','AR-5000','Account A','2026-11-10 09:30','5001,5003',''],['Aruba','AR-5001','Account A','2026-11-10 10:00','6001',''],['Aruba','AR-5000','Account Z','2026-11-10 09:30','5009','']]);");
   check('rows with the same Aruba case number are combined into one case', A.run("BKM.rows.filter(r=>!r.errs.length).length")===2 && A.run("BKM.merged")===2);
@@ -653,7 +699,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   check('still on shift: eosCheck leaves the cases with the unavailable owner', A.run("CASES.every(c=>c.owner==='Karen Sabile')") === true);
   A.run("(()=>{const k=pers('Karen Sabile');k.days=[0,0,0,0,0,0,0];k.sch=['OFF','OFF','OFF','OFF','OFF','OFF','OFF']})()");
   A.run('eosCheck()');
-  check("at the owner's end of shift the cases are transferred automatically", A.run("CASES.every(c=>c.owner==='Haina Azuela')") === true);
+  check("at the owner's end of shift the cases go to the Queue", A.run("CASES.every(c=>c.owner==='Queue')") === true);
   A.run("ME={role:'manager',name:'Jeff Bote'};applyMe()");
   // ---------- unavailable reason, 30 minutes before end of shift, automatic sign-out, 100 cases per page ----------
   {
@@ -854,7 +900,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   // ---------- log out button; assignment pop-up only for newly added cases ----------
   {
     check('the header has a Log out button', fs0.includes('id="logout-btn"') && fs0.includes('onclick="signOut()"'));
-    check('only adding a case (and, since Dec 19, the IM on duty assigning a case from the Hand-over queue) sends an assignment pop-up', (fs0.match(/sendAgentNotice\(/g) || []).length === 4 && !/function reassign\([^]*?sendAgentNotice/.test(fs0.slice(fs0.indexOf('function reassign('), fs0.indexOf('lag-free hand-over'))));
+    check('only adding a case sends the new-case assignment pop-up', (fs0.match(/sendAgentNotice\(/g) || []).length === 3 && !/function reassign\([^]*?sendAgentNotice/.test(fs0.slice(fs0.indexOf('function reassign('), fs0.indexOf('lag-free hand-over'))));
     A.run("ME={role:'agent',name:'Haina Azuela'};applyMe();SIGNED_IN_AT=Date.now();try{localStorage.setItem('pet_me',JSON.stringify(ME))}catch(e){}");
     A.run('signOut()');
     check('Log out signs the person out and shows the login page', A.run('ME.role') === null, A.run('JSON.stringify(ME)')); check('and the login page is shown', A.run('Date.now()-LP_T0') < 5000);
@@ -1215,7 +1261,9 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     st([ag('Gone Gail', -540, -5), ag('Busy Ben', -100, 300), ag('Free Fran', -100, 300), ag('Away Al', -100, 300, 'unavailable')]);
     A.run("CASES.length=0;for(let i=0;i<10;i++)CASES.push(mkCase('EQ-B'+i,'Busy Ben',{}));for(let i=0;i<6;i++)CASES.push(mkCase('EQ-G'+i,'Gone Gail',{}))");
     A.run('eosCheck()');
-    check('at EOS the cases are divided equally between the agents online (3 and 3), not by who has fewest', L('Gone Gail') === 0 && L('Busy Ben') === 13 && L('Free Fran') === 3 && L('Away Al') === 0);
+    check('at EOS the cases go to the Queue, not to the agents online', L('Queue') === 6 && L('Gone Gail') === 0 && L('Busy Ben') === 10 && L('Free Fran') === 0 && L('Away Al') === 0);
+    A.run("ME={role:'manager',name:'Jeff Bote'};applyMe();CASES.filter(c=>c.owner==='Queue').forEach((c,i)=>doTransfer(c.id,i%2?'Busy Ben':'Free Fran'))");
+    check('transferred by hand they go to the person chosen (3 and 3)', L('Queue') === 0 && L('Busy Ben') === 13 && L('Free Fran') === 3);
     // credit: every handler counts
     A.run("window.__cr=credsOf(getCase('EQ-G0')).map(x=>x.n).join()");
     check('productivity: the new-case owner always counts; the hand-over receiver only after updating the case', A.run('__cr').split(',').includes('Gone Gail') && A.run('__cr').split(',').length === 2 && A.run("dayN('Gone Gail',simNow())") === 6 && A.run("(c=>{const f=credOf(c);return credsOf(c).filter(x=>x.n===f.n||workedBy(c,x.n))})(getCase('EQ-G0')).length") === 1);
@@ -1229,7 +1277,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     A.run('eosCheck()');
     check('nobody available at EOS: the cases go to the Queue (Nov 24)', L('Queue') === 4 && L('Gone Gail') === 0);
     A.run("STAFF.find(p=>p.name==='Away Al').status='available';eosCheck()");
-    check('they move as soon as someone becomes available', L('Away Al') === 4);
+    check('they stay in the Queue when someone becomes available (manual transfer only, Dec 22)', L('Away Al') === 0 && L('Queue') === 4);
     // new case with nobody online waits, then goes out
     st([ag('Later Liz', 100, 500)]);
     check('a new case with nobody online waits instead of going to someone off shift', A.run("coverFor(simNow(),null,undefined,true)||(hasAgents()?QUEUE:'')") === 'Queue');
@@ -1340,7 +1388,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     A.run("CASES.filter(c=>c.owner==='Rl Amy'&&isHo(c)).forEach(c=>c.closed=true);STAFF.push(" + JSON.stringify(ag('Rl Dan', -5, 400)) + ");ME={role:'agent',name:'Rl Dan'};localStorage.setItem('pet_signed_in_at',String(Date.now()));localStorage.removeItem('pat_bal_ok')");
     A.run('balanceCatchUp(true)');
     check('a late agent gets the share of the open hand-over cases: 80 ÷ 6 = 13 (a giver with none open is skipped)', H('Rl Dan') === 13 && H('Rl Amy') === 0, ['Rl Amy', 'Rl Ben', 'Rl Cat', 'Rl Dee', 'Rl Eve', 'Rl Dan'].map(H));
-    check('checklist items show who added and who completed them', (() => { A.run("ME={role:'agent',name:'Rl Ben'};applyMe();window.__bc=CASES.find(c=>c.owner==='Rl Ben'&&isHo(c));openId=__bc.id;document.getElementById('new-in').value='Confirm part ETA';addItem(__bc.id);ME={role:'agent',name:'Rl Cat'};applyMe();toggleItem(__bc.id,__bc.items.length-1);renderCase()"); const h = String(A.els['case-body'] ? A.els['case-body'].innerHTML : ''); const it = J(A.run("JSON.stringify(__bc.items[__bc.items.length-1])")); A.run("openId=null;ME={role:'manager',name:'Jeff Bote'};applyMe()"); return it.by === 'Rl Ben' && it.doneBy === 'Rl Cat' && (!h || (/Added by <b[^>]*>Rl Ben/.test(h) && /Completed by <b[^>]*>Rl Cat/.test(h))); })());
+    check('checklist items show who added and who completed them', (() => { A.run("ME={role:'agent',name:'Rl Ben'};applyMe();window.__bc=CASES.find(c=>c.owner==='Queue');reassign(__bc,'Rl Ben','Transferred by hand','Jeff Bote');openId=__bc.id;document.getElementById('new-in').value='Confirm part ETA';addItem(__bc.id);ME={role:'agent',name:'Rl Cat'};applyMe();toggleItem(__bc.id,__bc.items.length-1);renderCase()"); const h = String(A.els['case-body'] ? A.els['case-body'].innerHTML : ''); const it = J(A.run("JSON.stringify(__bc.items[__bc.items.length-1])")); A.run("openId=null;ME={role:'manager',name:'Jeff Bote'};applyMe()"); return it.by === 'Rl Ben' && it.doneBy === 'Rl Cat' && (!h || (/Added by <b[^>]*>Rl Ben/.test(h) && /Completed by <b[^>]*>Rl Cat/.test(h))); })());
   }
   // ---------- checklist Nov 13 (evening): catch-up not limited to once; no pop-up for automatic moves ----------
   {
@@ -1355,7 +1403,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     check('first check finds nothing that can move, and is not counted as done', H('Ck Kim') === 0 && !A.run("localStorage.getItem('pat_bal_ok')"));
     A.run("window.__notes=[];window.__on=note;note=m=>__notes.push(m)");
     A.run("for(let i=0;i<12;i++)CASES.push(mkCase('CK-G'+i,'Ck Gone',{}));ME={role:'agent',name:'Ck Ann'};applyMe();eosCheck()");
-    check('automatic hand-overs show no pop-up to the agents involved', A.run('__notes.length') === 0 && H('Ck Ann') === 10, A.run('JSON.stringify(__notes)'));
+    check('automatic hand-overs show no pop-up to the agents involved', A.run('__notes.length') === 0 && H('Ck Ann') === 6 && A.run("CASES.filter(c=>c.owner==='Queue').length") === 12, A.run('JSON.stringify(__notes)'));
     A.run("note=__on");
     A.run("ME={role:'agent',name:'Ck Kim'};applyMe();balanceCatchUp(true)");
     check('the next check (30 s later) gives her the share once cases can move', H('Ck Kim') >= 5 && Math.abs(H('Ck Kim') - H('Ck Ann')) <= 2, ['Ck Ann', 'Ck Bo', 'Ck Kim'].map(H));
@@ -1385,7 +1433,6 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     A.run("AVAILIN['Nb Kim']=Date.now()+10;CASES.filter(c=>c.owner==='Nb Kim'&&isHo(c)).forEach(c=>c.closed=true)");
     A.run('balanceJoiners(true)');
     check('signing in on shift counts as becoming available too', H('Nb Kim') >= 4, ['Nb Soon', 'Nb Ann', 'Nb Bo', 'Nb Kim'].map(H));
-    check('an agent who stays signed in into her next shift is balanced again (new shift = new check)', A.run("(()=>{const p=pers('Nb Ann'),k=availKey(p,+simNow());return k!==availKey(p,+simNow()+86400000)})()") === true);
     check('an agent near EOS (30 min) is never given cases by the hand-over screen', (() => { A.run(`STAFF.push(${JSON.stringify(ag('Nb Late', -400, 20))});BALDONE={}`); A.run('balanceJoiners(true)'); return L('Nb Late') === 0; })());
     // the agent's own browser leaves it to the hand-over screen when another screen runs it (no double moves)
     A.run("ME={role:'agent',name:'Nb Kim'};applyMe();localStorage.removeItem('pat_bal_ok');window.__db0=DBON;window.__g0=[GOT.cases,GOT.staff];DBON=true;GOT.cases=1;GOT.staff=1;LEASE={id:'other-screen',until:Date.now()+15000}");
@@ -1810,20 +1857,15 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     A.run("CASES.push(mkCase('STD-1','Xr Ben',{}));openId='STD-1';RCID='';renderCase()");
     check('a normal case keeps everything (CE arrival, maintenance window, revisit, usual statuses)', (h => h.includes('CE arrival time') && h.includes('Maintenance window') && h.includes('>Tracking Number<'))(String(A.els['case-body'].innerHTML)));
     A.run("closeCase()");
-    // COD approval
-    A.run("codSet('Xr Amy');['XR-1','XR-2','XR-3'].forEach(id=>CASES.push(mkCase(id,'Xr Ben',{})));SIM_USER='Xr Ben'");
-    A.run("doTransfer('XR-1','Xr Cy');doTransfer('XR-2','Xr Cy')");
-    check('a manual transfer becomes a request: the case stays put until the coordinator on duty approves', A.run("getCase('XR-1').owner") === 'Xr Ben' && A.run("getCase('XR-1').xreq&&getCase('XR-1').xreq.to") === 'Xr Cy' && A.run("getCase('XR-1').log.some(l=>l.action==='Transfer requested')"));
-    A.run("SIM_USER='Xr Amy';xreqRender()");
-    check('the coordinator on duty gets a notice with Approve / Reject', A.run("$('xreq-pop').innerHTML").includes('Transfer approval needed (2)') && A.run("$('xreq-pop').innerHTML").includes("xreqApprove('XR-1')"));
-    A.run("xreqApprove('XR-1');xreqReject('XR-2')");
-    check('approved: the case moves to the person asked for', A.run("getCase('XR-1').owner") === 'Xr Cy' && A.run("getCase('XR-1').xreq") === null);
-    check('rejected: the case stays where it was', A.run("getCase('XR-2').owner") === 'Xr Ben' && A.run("getCase('XR-2').xreq") === null && A.run("getCase('XR-2').log.some(l=>l.action==='Transfer rejected')"));
-    A.run("doTransfer('XR-3','Xr Cy')");
-    check('the coordinator on duty\'s own transfers happen at once', A.run("getCase('XR-3').owner") === 'Xr Cy' && !A.run("getCase('XR-3').xreq"));
-    A.run("codSet('');SIM_USER='Xr Ben';doTransfer('XR-2','Xr Cy')");
-    check('without a coordinator on duty a manual transfer happens at once, as before', A.run("getCase('XR-2').owner") === 'Xr Cy');
-    A.run("SIM_USER=ME.name||'Jeff Bote';xreqRender()");
+    // Dec 22: no approval of manual transfers any more, also with a coordinator (Incident Manager POC) on duty
+    A.run("codSet('Xr Amy');['XR-1','XR-2','XR-3','XR-4'].forEach(id=>CASES.push(mkCase(id,'Xr Ben',{})));SIM_USER='Xr Ben'");
+    A.run("doTransfer('XR-1','Xr Cy')");
+    check('a manual transfer happens at once with a coordinator on duty: no request, no approval', A.run("getCase('XR-1').owner") === 'Xr Cy' && !A.run("getCase('XR-1').xreq") && !A.run("getCase('XR-1').log.some(l=>l.action==='Transfer requested')"));
+    A.run("getCase('XR-2').xreq={to:'Xr Cy',by:'Xr Ben',at:1,from:'Xr Ben',cod:'Xr Amy'};getCase('XR-3').xreq={to:'Not Here',by:'Xr Ben',at:1,from:'Xr Ben',cod:'Xr Amy'};getCase('XR-4').xreq={to:'Xr Ben',by:'Xr Cy',at:1,from:'Someone Else',cod:'Xr Amy'};xreqSettle();xreqSettle()");
+    check('a request that was still waiting is carried out for the person who asked', A.run("getCase('XR-2').owner") === 'Xr Cy' && !A.run("getCase('XR-2').xreq") && A.run("getCase('XR-2').log.filter(l=>/^Transferred by Xr Ben/.test(l.details)).length") === 1);
+    check('an outdated request is dropped and the case stays', A.run("['XR-3','XR-4'].every(i=>getCase(i).owner==='Xr Ben'&&!getCase(i).xreq&&getCase(i).log.filter(l=>l.action==='Transfer request canceled').length===1)"));
+    check('the approval pop-up and buttons are gone', !/xreq-pop|xreqApprove|needApproval/.test(htmlSrc));
+    A.run("codSet('');SIM_USER=ME.name||'Jeff Bote'");
     // passwords, drafts
     check('a cleared password stays cleared: the database copy decides (no merging of older browser copies)', htmlSrc.includes("else{PROFILE_HASHES=db;normalizeProfileHashes()}") && !htmlSrc.includes("PROFILE_HASHES={...local,...db}"));
     check('Maricar Dela Cruz is still the Director with manager access', A.run("isMgrName('Maricar Dela Cruz')") && A.run("(()=>{const l=ensureMgrs([]);const p=l.find(x=>x.name==='Maricar Dela Cruz');return !!p&&p.role==='Director'&&isMgr(p)&&roleTitle(p.name)==='Director'})()"));
