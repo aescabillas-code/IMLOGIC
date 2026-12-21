@@ -171,6 +171,23 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 21 (c): Anyone transfers cases, no approval, the POC included
+
+- **No approval.** Anyone can transfer cases straight away: agents, the Incident Manager POC and managers alike.
+- **One button for everyone:** ⇄ Transfer cases (above the case list):
+  1. Tick one or many open cases, anyone's. There are shortcuts: "Select all on this page", and "☑ Select the N cases in the Queue" for the cases left in the Queue after an end of shift.
+  2. Choose **Transfer to**: a person, or "Next available agent (for each case)".
+  3. Click **Transfer N case(s)**.
+- **The POC can receive cases.** The Incident Manager POC is in the "Transfer to" list and in the case window's list, marked "(Incident Manager POC)".
+- **One pop-up per new owner,** listing all their cases ("3 cases transferred to you").
+- **Old requests:** a transfer request that was still waiting from before is closed when its case is transferred.
+- **The case window:** its Transfer moves the case at once too.
+- **The case stays until the new owner's end of shift.** A transferred case stays with its new owner until that person reaches their own end of shift, and only then goes back to the Queue. This holds even for someone whose shift has not started yet, for the POC, and for a case that came from the Queue with no owner history (each transfer by hand is recorded on the case for this, `mh`; `tools/dec21d_patch.py`). Someone else's end of shift does not move it.
+- **Unchanged:** the Dec 21 (b) start-up code (the "could not start" box), the server, the connection and its settings, saving, realtime updates, attendance and alerts.
+- **For testing only:** the approval flow is still in the code but switched off. Only the older automated tests (`feature_checks.js`, `dec19.js`) switch it on, to keep checking it. There is no setting for it in the app.
+
+The page was changed with `tools/dec21c_patch.py`. Tests: `tests/dec21.js`.
+
 ## Dec 21 (b): Back to the Dec 16 (b) start-up; a box instead of a blank page
 
 I compared everything that changed since Dec 16 (b), the last version that opened for you.
