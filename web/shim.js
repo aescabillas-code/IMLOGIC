@@ -154,6 +154,15 @@
   function mergeOnly(op, a) { var d = a && a.data; return op === 'patch' && a.c === 'cases' && !!d && !!d.__base && typeof d.__base === 'object' && Object.keys(d).every(function (k) { return k === '__base' || Object.prototype.hasOwnProperty.call(d.__base, k); }); }
   function keepFor(op, a) { return !a ? 0 : KEEP[a.c] || (mergeOnly(op, a) ? KEEP_MAX : 0); }
   function keepIt(a, op) { return keepFor(op, a) > 0; }
+  /* Dec 22: a late case change is no longer dropped as a whole when it also holds plain fields (the first reminder of the day
+   * is saved together with the agent's work-day mark). Its list fields (checklist items with their reminders, orders, ...) are
+   * merged by the server, so they are still sent; only the plain fields are left out, as a newer value may exist. */
+  function listPart(op, a) {
+    var d = a && a.data, b = d && d.__base; if (op !== 'patch' || !a || a.c !== 'cases' || !b || typeof b !== 'object') return null;
+    var o = { __base: {} }, n = 0; Object.keys(b).forEach(function (k) { if (k !== '__base' && d[k] !== undefined) { o[k] = d[k]; o.__base[k] = b[k]; n++; } });
+    return n ? { c: a.c, id: a.id, data: o } : null;
+  }
+  function obKeepLists(p) { var lp = listPart(p.op, p.a), o = obRead(), e = p.ob && o[p.ob]; if (!lp || !e) { obDel(p); return; } o[p.ob] = { op: p.op, a: lp, t: e.t }; obWrite(o); }
   function replayOutbox(mine) {
     var live = {}; Object.keys(PEND).forEach(function (k) { if (PEND[k].ob) live[PEND[k].ob] = 1; });
     var o = obRead(), now = Date.now(), keys = Object.keys(o).filter(function (k) { return mine ? (!live[k] && keepIt(o[k] && o[k].a, o[k] && o[k].op)) : k.indexOf(CID + ':') !== 0; });
@@ -162,6 +171,7 @@
     var cur = obRead(); keys.forEach(function (k) { delete cur[k]; }); obWrite(cur);   // each one is re-added under this page while it is sent
     keys.forEach(function (k) {
       var e = o[k];
+      if (e && e.op && now - (e.t || 0) > 2 * 60000 && !keepIt(e.a, e.op) && now - (e.t || 0) < KEEP_MAX) { var lp = listPart(e.op, e.a); if (lp) e = { op: e.op, a: lp, t: e.t }; }
       if (!e || !e.op || !WRITE_OPS[e.op] || (now - (e.t || 0) > 2 * 60000 && !(now - (e.t || 0) < keepFor(e.op, e.a)))) return;    // too old: newer data may exist (history, attendance, sign-ins and merged case lists are always sent: a late copy cannot overwrite anything newer)
       if (e.a && (e.a.c === 'config' || e.a.c === 'seat')) return;   // settings (the shift schedule, ...) are never replayed: a newer copy may have been saved since (Nov 17)
       rpc(e.op, e.a).then(function () { try { bump(e.a.c); } catch (x) {} }, function () {});
@@ -171,7 +181,7 @@
     var now = Date.now();
     Object.keys(PEND).forEach(function (k) {
       var p = PEND[k];
-      if (now > p.due) { delete PEND[k]; if (!keepIt(p.a, p.op)) obDel(p); p.reject(mkErr('Cannot reach the database', 'unavailable')); }   // history, attendance, sign-ins and merged case lists stay in the outbox and are sent later
+      if (now > p.due) { delete PEND[k]; if (!keepIt(p.a, p.op)) obKeepLists(p); p.reject(mkErr('Cannot reach the database', 'unavailable')); }   // history, attendance, sign-ins and merged case lists stay in the outbox and are sent later
     });
     flush();
   }
@@ -385,6 +395,10 @@
   function height(force) { var h = 700; try { var top = 0; try { top = Math.max(0, window.frameElement.getBoundingClientRect().top + (window.parent.scrollY || window.parent.pageYOffset || 0)); } catch (e) {}   /* position on the page, not on the screen: scrolling must not change the height (Nov 17) */ h = Math.max(420, (window.parent.innerHeight || 800) - top - 8); } catch (e) {} if (force === true || Math.abs(h - lastH) > 2) { lastH = h; send('streamlit:setFrameHeight', { height: h }); } }
   try { window.addEventListener('resize', height); } catch (e) {}
   send('streamlit:componentReady', { apiVersion: 1 }); height(true);
+  /* Dec 22: until the server's first answer arrives, the page says again that it is ready (Streamlit answers each time with
+   * the latest data). Before, it was said only once: when a page reloaded while the server was busy and that one message was
+   * missed, the page stayed on its stored copy and never sent the changes left in the outbox (reminders seemed lost). */
+  (function hello(n) { setTimeout(function () { if (SYNC) return; send('streamlit:componentReady', { apiVersion: 1 }); if (lastH) send('streamlit:setFrameHeight', { height: lastH }); hello(n + 1); }, n < 5 ? 2000 : 5000); })(0);
   /* the page around the app can change (a message above it, the sidebar): keep the frame filling the window, and resend
      it now and then in case Streamlit redrew the frame at another size (an almost empty screen) */
   /* the height is worked out at start and when the window is resized (never while scrolling: that moved the page);
