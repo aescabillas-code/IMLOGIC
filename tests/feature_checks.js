@@ -52,7 +52,7 @@ function client(me) {
   // the app always opens on the profile page and does not restore a saved profile; the test signs in as `me` directly
   vm.runInContext('ME=' + JSON.stringify(me) + ';applyMe();', ctx);
   // Dec 19: the automatic hand-over at EOS is off (Hand-over queue, tests/dec19.js); these older checks keep testing that algorithm
-  vm.runInContext('HOQ_AUTO=true;', ctx);
+  vm.runInContext('HOQ_AUTO=true;XFER_APPROVAL=true;', ctx);   // Dec 21 (c): transfers need no approval now (tests/dec21.js); these older checks keep testing the approval flow
   return { ctx, run: c => vm.runInContext(c, ctx), els };
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));

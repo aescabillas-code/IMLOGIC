@@ -9,6 +9,7 @@ const SH = process.env.SHOTS || '/tmp';
   const errs = []; p.on('pageerror', e => errs.push(String(e)));
   await p.route(/^https?:/, r => r.abort());
   await p.goto('file://' + path.join(__dirname, '..', 'web', 'im_logic.html')); await p.waitForTimeout(2500);
+  await p.evaluate(() => { XFER_APPROVAL = true; });   // Dec 21 (c): no approval any more (tests/dec21.js); this test keeps checking the Dec 19 flow
   const setup = (who, endK) => p.evaluate(([who, endK]) => {
     const T = m => { m = ((m % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }, n = minOf(simNow());
     const ag = (name, a, e) => ({ name, role: 'Incident Manager', start: T(n + a), end: T(n + e), days: [1, 1, 1, 1, 1, 1, 1], status: 'available' });
@@ -34,7 +35,7 @@ const SH = process.env.SHOTS || '/tmp';
   await setup('Karen Sabile', -1); r = await p.evaluate(() => { try { hide('case-modal') } catch (e) {} COD = { cur: { n: 'Jeff Bote', from: Date.now() - 6e4 }, hist: [] }; const mine = CASES.filter(c => c.owner === 'Karen Sabile' && !c.closed).map(c => c.id); eosCheck0(); render();
     return { mine, after: mine.map(id => getCase(id).owner), qho: mine.map(id => !!getCase(id).qho), log: getCase(mine[0]).log.map(l => l.details).join(' || '), panel: !!document.getElementById('ho-q'), hoq: /hand-over-queue/.test(document.body.innerText) }; });
   ok(r.mine.length === 3 && r.after.every(o => o === 'Queue') && r.qho.every(Boolean), 'at Karen’s EOS her cases go to the Queue, not to Haina or Ella ' + JSON.stringify(r.after));
-  ok(/reached end of shift \(EOS\): case moved to the Queue for the IM on duty to assign/.test(r.log) && !r.panel && !r.hoq, 'no Hand-over queue panel above the list any more');
+  ok(/reached end of shift \(EOS\): case moved to the Queue/.test(r.log) && !r.panel && !r.hoq, 'no Hand-over queue panel above the list any more');
   r = await p.evaluate(() => { for (let i = 0; i < 3; i++) eosCheck0(); balanceCatchUp(true); balanceOnSignIn('Haina Azuela'); return CASES.filter(c => c.owner === 'Queue').length; });
   ok(r === 3, 'nobody gets them automatically: not later, not at sign-in, not by balancing');
   // an agent can still ask for a case waiting in the Queue (needs the IM on duty's approval)
@@ -42,19 +43,19 @@ const SH = process.env.SHOTS || '/tmp';
     const id = q[0].id; selTog(id, true); SELX.to = 'Haina Azuela'; bulkGo(); const c = getCase(id); return { id, okQ, bar, owner: c.owner, req: c.xreq && c.xreq.to }; });
   ok(r.okQ && /Transfer to/.test(r.bar) && r.owner === 'Queue' && r.req === 'Haina Azuela', 'an agent ticks a Queue case and asks for it: it waits for the IM on duty ' + JSON.stringify({ owner: r.owner, req: r.req }));
   const reqId = r.id;
-  // the IM on duty: ⇄ Assign cases → tick → New case owner → Assign
+  // the IM on duty (Dec 21 c: the same ⇄ Transfer cases as everyone): tick → Transfer to → Transfer
   r = await p.evaluate(() => { ME = { role: 'manager', name: 'Jeff Bote' }; applyMe(); SIM_USER = 'Jeff Bote'; SIMON = false; LOCAL_NOTICES.length = 0; render(); const btn0 = document.getElementById('sel-btn').innerText;
-    bulkOpen(); const bar = document.getElementById('sel-bar').innerText; selQueue(true); const n = SELX.ids.size; bulkGo(); const nochoice = CASES.filter(c => c.owner === 'Queue').length;
+    bulkOpen(); const bar = document.getElementById('sel-bar').innerText; selQueue(true); const n = SELX.ids.size; const nochoice = CASES.filter(c => c.owner === 'Queue').length;   /* Dec 21 (c): Transfer defaults to "Next available agent", so the "no name chosen" step is gone */
     SELX.to = 'Ella Ong'; bulkGo(); const own = CASES.filter(c => /^50011900/.test(c.id)).map(c => c.owner), N = LOCAL_NOTICES.filter(m => m.owner === 'Ella Ong');
     return { btn0, bar, n, nochoice, own, notices: N.length, title: N[0] && N[0].from, msg: N[0] && N[0].message, log: getCase('5001190001').log.map(l => l.details).join(' || '), req: CASES.some(c => c.xreq), sel: SELX }; });
-  ok(r.btn0 === '⇄ Assign cases' && /New case owner/.test(r.bar) && /Select the 3 cases in the Queue/.test(r.bar) && /Assign 0 case\(s\)/.test(r.bar), 'the IM on duty sees ⇄ Assign cases, "New case owner" and "Select the 3 cases in the Queue" ' + r.bar.replace(/\s+/g, ' ').slice(0, 200));
+  ok(r.btn0 === '⇄ Transfer cases' && /Transfer to/.test(r.bar) && /Select the 3 cases in the Queue/.test(r.bar) && /Transfer 0 case\(s\)/.test(r.bar), 'the IM on duty sees ⇄ Assign cases, "New case owner" and "Select the 3 cases in the Queue" ' + r.bar.replace(/\s+/g, ' ').slice(0, 200));
   ok(r.n === 3 && r.nochoice === 3, 'tick them all; without a name nothing moves');
-  ok(r.own.every(o => o === 'Ella Ong') && /Assigned by Jeff Bote \(IM on duty\) from the Queue/.test(r.log) && !r.req && r.sel === null, 'Assign moves every ticked case to the new owner at once (no approval; the waiting request is closed) ' + JSON.stringify(r.own));
-  ok(r.notices === 1 && r.title === '3 cases assigned to you' && /Jeff Bote \(IM on duty\) assigned these 3 cases to you: 5001190001, 5001190002, 5001190003\./.test(r.msg.split(', ').sort().join(', ').replace(/^(.*?)(\d)/, '$1$2')) || (r.notices === 1 && /assigned these 3 cases to you/.test(r.msg) && ['5001190001', '5001190002', '5001190003'].every(x => r.msg.includes(x))), 'Ella gets ONE pop-up listing all 3 cases ' + JSON.stringify({ n: r.notices, title: r.title, msg: r.msg }));
+  ok(r.own.every(o => o === 'Ella Ong') && /Transferred by Jeff Bote \(Incident Manager POC\) from the Queue/.test(r.log) && !r.req && r.sel === null, 'Assign moves every ticked case to the new owner at once (no approval; the waiting request is closed) ' + JSON.stringify(r.own));
+  ok(r.notices === 1 && r.title === '3 cases transferred to you' && /Jeff Bote \(IM on duty\) assigned these 3 cases to you: 5001190001, 5001190002, 5001190003\./.test(r.msg.split(', ').sort().join(', ').replace(/^(.*?)(\d)/, '$1$2')) || (r.notices === 1 && /transferred these 3 cases to you/.test(r.msg) && ['5001190001', '5001190002', '5001190003'].every(x => r.msg.includes(x))), 'Ella gets ONE pop-up listing all 3 cases ' + JSON.stringify({ n: r.notices, title: r.title, msg: r.msg }));
   // what Ella sees
   await p.evaluate(() => { ME = { role: 'agent', name: 'Ella Ong' }; applyMe(); SIM_USER = 'Ella Ong'; SIGNED_IN_AT = 0; NOTICE_OPEN = false; mentionInboxCheck(); });
   await p.waitForTimeout(300); const pop = await p.evaluate(() => (document.getElementById('mention-card') || {}).innerText || '');
-  ok(/3 cases assigned to you/.test(pop) && /5001190001/.test(pop) && /5001190003/.test(pop), 'the pop-up shows all the cases in one card');
+  ok(/3 cases transferred to you/.test(pop) && /5001190001/.test(pop) && /5001190003/.test(pop), 'the pop-up shows all the cases in one card');
   await p.screenshot({ path: SH + '/d19b_popup.png' });
   await p.evaluate(() => { try { ackMention() } catch (e) {} ME = { role: 'manager', name: 'Jeff Bote' }; applyMe(); SIM_USER = 'Jeff Bote'; CASES.forEach(c => { if (/^50011900/.test(c.id)) { c.owner = 'Queue'; c.qho = { from: 'Karen Sabile', at: Date.now(), why: 'eos' } } }); bulkOpen(); selQueue(true); render(); });
   await p.screenshot({ path: SH + '/d19b_assign.png', clip: { x: 0, y: 0, width: 1366, height: 700 } });
