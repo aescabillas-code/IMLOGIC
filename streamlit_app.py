@@ -19,7 +19,6 @@ If MongoDB drops out the app keeps running and reconnects by itself; the browser
 Only a configuration problem (wrong password, bad URI) falls back to memory only (nothing is saved).
 """
 import base64
-import gzip
 import collections
 import copy
 import hmac
@@ -1283,7 +1282,6 @@ class Bridge:
         self.err: Optional[str] = None
         self.lock = threading.Lock()
         self._sizes: Dict[Tuple[str, int], int] = {}     # (collection, version) -> JSON size of the whole collection
-        self._bootz: Optional[Tuple[Any, str]] = None    # Dec 19 (c): (snapshot object, its gzip+base64 form), reused while unchanged
 
     def _size(self, c: str, one: Dict[str, Any]) -> int:
         key = (c, int(one.get("version") or 0))
@@ -1339,25 +1337,6 @@ class Bridge:
                     retry = isinstance(ex, DbDown) or is_transient(ex)
                     bucket[rid] = {"err": {"code": "unavailable", "message": "Database unavailable", "retry": retry}}
 
-    def boot_zip(self, boot: Any) -> Optional[str]:
-        """Dec 19 (c): the first answer's copy of the data, gzip-compressed and base64-encoded (None: send it as before).
-        Only for a big copy (over 200 KB of JSON); the same snapshot object is compressed once."""
-        if not boot:
-            return None
-        try:
-            with self.lock:
-                if self._bootz is not None and self._bootz[0] is boot:
-                    return self._bootz[1]
-            raw = json.dumps(json_safe(boot), separators=(",", ":"), allow_nan=False)
-            if len(raw) < 200_000:
-                return None
-            z = base64.b64encode(gzip.compress(raw.encode("utf-8"), 1)).decode("ascii")   # Dec 21: level 1, ~3x faster
-            with self.lock:
-                self._bootz = (boot, z)
-            return z
-        except Exception:  # noqa: BLE001  anything odd: the copy goes as before
-            return None
-
     def reply(self, msg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         vers: Optional[Dict[str, int]]
         try:
@@ -1377,9 +1356,6 @@ class Bridge:
                 boot = self.store.snapshot()
             except Exception as ex:  # noqa: BLE001  the browser then simply asks for data the normal way
                 self.err = f"{ex.__class__.__name__}: {str(ex)[:200]}"
-            z = self.boot_zip(boot)
-            if z:
-                return {**base, "synced": False, "res": {}, "bootz": z}
             return {**base, "synced": False, "res": {}, "boot": boot}
         cid = str(msg.get("cid") or "?")
         with self.lock:

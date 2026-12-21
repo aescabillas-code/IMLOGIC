@@ -171,13 +171,19 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
-## Dec 21: White screen / slow opening fixed
+## Dec 21 (b): Back to the Dec 16 (b) start-up; a box instead of a blank page
 
-- **Websocket compression is off again.** Dec 19 (c) had switched it on in `.streamlit/config.toml`. Some networks and browsers (company proxies, some phones) cannot open a compressed websocket. Streamlit then never connects, and because the app hides Streamlit's "connecting" sign, the page just stays white. It is now `enableWebsocketCompression = false`, which is Streamlit's default.
-- **The first data copy is still compressed**, but by the app itself, so it does not depend on the network. In the test with 1,000 cases it went from 5.8 MB to about 60 KB. The server now compresses about 3 times faster (gzip level 1).
-- **Nothing waits for the unpacking.** If the browser cannot unpack the copy, or has not finished within 4 seconds, the app goes on without it and reads the data the normal way. This was tested in three cases: normal, a browser without the unpacking feature, and an unpacking that never finishes. In all three the app opened with all 1,000 cases.
-- **Unchanged:** saving, realtime updates, attendance and alerts. All the live tests pass.
-- **If the app has been idle:** on Streamlit Community Cloud, an app nobody has opened for a while is put to sleep. The first visit after that wakes it up, which can take 30 seconds or more. That is Streamlit's hosting, not the app.
+I compared everything that changed since Dec 16 (b), the last version that opened for you.
+
+- **Server and connection (`streamlit_app.py`, `web/shim.js`, `.streamlit/config.toml`):** these are now **exactly as in Dec 16 (b)**. The Dec 19 (c) and Dec 21 start-up changes are taken out: the compressed first copy of the data (`bootz`), the unpacking in the browser, and the websocket compression setting. They were the only changes to how the app starts and connects. The first copy of the data is sent the way it was before.
+- **The page (`web/im_logic.html`):** it keeps the features asked for since then:
+  - "On Hold - Handed over to India IM" (Dec 19);
+  - ⇄ Assign cases for the IM on duty, with one pop-up per new owner (Dec 19 b);
+  - Case status on the Severity line (Dec 19 c).
+
+  These were checked against a copy of the Dec 16 (b) page rebuilt from it. Both parse the same way (same JavaScript level). With 1,500 cases and an end of shift for 10 agents, drawing and the EOS check take the same time in both. A signed-in manager and agent open normally with 1,000 cases. The full test suite gives the same results.
+- **New: a start-up guard.** If the page ever fails to start (a script error while loading, or it never gets going), it shows a box, "IVM•LOGIC could not start", with the reason and a **Try again** button, instead of a blank page. A screenshot of that box shows exactly what went wrong. Once the app is running, the guard does nothing (`tools/dec21b_patch.py`).
+- **If the page stays white with no box,** the page never reached the browser. That means Streamlit itself is not serving it: the app is asleep or restarting on Streamlit Community Cloud, the deployment failed, or the database connection is down. The Streamlit app's logs (Manage app) show which.
 
 ## Dec 19 (c): Case status on the Severity line; faster opening
 
