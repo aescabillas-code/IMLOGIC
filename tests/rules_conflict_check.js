@@ -2,7 +2,8 @@
 // through the real app code; every automatic move is checked against the rules (R1 never to a manager, R2 at EOS every open case of
 // someone off shift goes to the Queue, R3 a hand-over never leaves the Queue on its own, R4 a new case in the Queue goes to an online
 // agent by round robin, R5 cases of an agent on shift are never moved automatically, R6 running again moves nothing, R7 a case
-// transferred by hand stays where it was put until that person's next EOS).
+// transferred by hand stays where it was put until that person's next EOS, R8 a case somebody received or added after their shift
+// ended is not taken from them).
 // Original header: End-to-end check of web/shim.js + the real Python Bridge (tests/bridge_server.py, in-memory store, no MongoDB/Streamlit needed).
 // Two simulated browsers run the real app script. Verifies: a case created on one screen is saved and appears on the other,
 // edits propagate back, and an uploaded shared audio file can be loaded by the second screen.
@@ -64,12 +65,14 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   A = client({ role: 'manager', name: 'Jeff Bote' });
   await A.run('initDb()'); await sleep(2500);
   A.run(`window.note=()=>{};SIMON=false;ATT_OFF=true;/* attendance has its own checks; here every agent counts as logged in */window.__V=[];window.__PH='other';window.__moves=0;
+  /* half of the cases are from two days ago, the others arrive now; __got = since when the case is with its owner */
+  const __age=(c,old)=>{if(old)c.ts-=2*864e5;c.__got=c.ts;return c},__eos=p=>{let e=0;for(let k=0;k<9;k++)e=Math.max(e,lastEosAt(p,+simNow()-k*864e5));return e},__since=c=>Math.max(c.credit&&c.credit.manTo===c.owner?+c.credit.manAt||0:0,+c.__got||+c.ts||0);
   const __ra=reassign;
   reassign=function(c,to,why,by){const fr=c.owner,now=simNow(),q=!!c.qho&&fr===QUEUE;
     if(__PH==='auto'){__moves++;
       if(fr===QUEUE){if(q)__V.push('R3 hand-over '+c.id+' left the Queue on its own, to '+to);const on=onlineAgents(now);if(!on.some(x=>x.name===to))__V.push('R4 '+c.id+' given to agent not online: '+to);else if(lastNewAt(to)>Math.min(...on.map(x=>lastNewAt(x.name))))__V.push('R4 queued new case '+c.id+' skipped the round robin turn');if(isMgr(pers(to)))__V.push('R1 '+c.id+' given to manager '+to)}
-      else{if(to!==QUEUE)__V.push('R5 '+c.id+' moved from '+fr+' to '+to+' automatically');const p=pers(fr);if(p&&onWork(p,now))__V.push('R5 '+c.id+' taken from '+fr+', who is on shift')}}
-    __ra(c,to,why,by)};`);
+      else{if(to!==QUEUE)__V.push('R5 '+c.id+' moved from '+fr+' to '+to+' automatically');const p=pers(fr);if(p&&__since(c)>__eos(p))__V.push('R8 '+c.id+' taken from '+fr+' although they received it after their shift ended');if(p&&onWork(p,now))__V.push('R5 '+c.id+' taken from '+fr+', who is on shift')}}
+    __ra(c,to,why,by);c.__got=Date.now()};`);
   const T = m => { m = ((m % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
   const nowM = A.run('minOf(simNow())');
   let seed = 7; const R = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
@@ -84,8 +87,8 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     push();
     A.run(`CASES.length=0;__PH='other';AVAILIN={};`);
     // cases held by leaving agents and some hand-over cases already with agents
-    lv.concat(['Near']).forEach(l => A.run(`for(let i=0;i<${R(35)};i++)CASES.push(mkCase('${l}-${scen}-'+i,'${l}',{}))`));
-    Object.keys(staff).filter(k => k[0] === 'A').forEach(k => A.run(`for(let i=0;i<${R(8)};i++){const c=mkCase('${k}-${scen}-h'+i,'${k}',{});c.credit={n:'Old',at:Date.now()-36e5};c.xfer={from:'Old',to:'${k}',at:Date.now()-6e4};if(${R(6) === 0})c.credit.manTo='${k}',c.credit.manAt=Date.now();CASES.push(c)}for(let i=0;i<${R(3)};i++)CASES.push(mkCase('${k}-${scen}-n'+i,'${k}',{}))`));
+    lv.concat(['Near']).forEach(l => A.run(`for(let i=0;i<${R(35)};i++)CASES.push(__age(mkCase('${l}-${scen}-'+i,'${l}',{}),i%3))`));
+    Object.keys(staff).filter(k => k[0] === 'A').forEach(k => A.run(`for(let i=0;i<${R(8)};i++){const c=mkCase('${k}-${scen}-h'+i,'${k}',{});__age(c,i%2);c.credit={n:'Old',at:Date.now()-36e5};c.xfer={from:'Old',to:'${k}',at:Date.now()-6e4};if(${R(6) === 0})c.credit.manTo='${k}',c.credit.manAt=Date.now();CASES.push(c)}for(let i=0;i<${R(3)};i++)CASES.push(__age(mkCase('${k}-${scen}-n'+i,'${k}',{}),i%2))`));
     for (let s = 0; s < 8; s++) {
       steps++;
       const act = R(7), agents = Object.keys(staff).filter(k => k[0] === 'A');
@@ -98,7 +101,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
       // the automatic check (as the leader screen does every second)
       A.run("__PH='auto';eosCheck();__PH='other'");
       const bad = J(A.run(`JSON.stringify((()=>{const v=[],now=simNow(),on=onlineAgents(now);
-        CASES.forEach(c=>{if(c.closed)return;if(c.owner===QUEUE){if(!c.qho&&on.length)v.push('R4 new case '+c.id+' left in the Queue while agents are online');return}const p=pers(c.owner);if(isMgr(p))v.push('R1 '+c.id+' with manager');if(p&&!onWork(p,now)&&!(c.credit&&c.credit.manTo===c.owner&&c.credit.manAt>lastEosAt(p,+now)))v.push('R2 '+c.id+' left with off-shift '+c.owner)});
+        CASES.forEach(c=>{if(c.closed)return;if(c.owner===QUEUE){if(!c.qho&&on.length)v.push('R4 new case '+c.id+' left in the Queue while agents are online');return}const p=pers(c.owner);if(isMgr(p))v.push('R1 '+c.id+' with manager');if(p&&!onWork(p,now)&&__eos(p)&&__since(c)<=__eos(p))v.push('R2 '+c.id+' left with off-shift '+c.owner)});
         CASES.forEach(c=>{const h=c.__hand;if(!h||c.closed)return;if(c.owner!==h){const p=pers(h);if(!p||onWork(p,now)||!(c.qho&&c.qho.from===h))v.push('R7 '+c.id+' given to '+h+' by hand is now with '+c.owner);c.__hand=''}});return v})())`));
       bad.forEach(b => A.run(`__V.push(${JSON.stringify(b)})`));
       const m0 = A.run('__moves'); A.run("__PH='auto';eosCheck();eosCheck();__PH='other'");

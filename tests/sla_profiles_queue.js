@@ -54,7 +54,7 @@ const SHOTS = process.env.SHOTS || '/home/claude/build';
 
   // ---------- hand-over queue ----------
   r = await p.evaluate(async () => {
-    CASES.length = 0; const c = mkCase('HOLD-1', 'Ann Old', {}); c.credit = { n: 'Ann Old', at: Date.now() - 36e5 }; CASES.push(c);
+    CASES.length = 0; const c = mkCase('HOLD-1', 'Ann Old', {}); c.ts -= 864e5;   /* with Ann since yesterday */ c.credit = { n: 'Ann Old', at: Date.now() - 36e5 }; CASES.push(c);
     const it = { id: uid(), text: 'Call back customer', done: false, rem: { at: Date.now() + 3 * 36e5, text: 'Call back customer', fired: false, by: 'Ann Old', setAt: Date.now() }, by: 'Ann Old', at: Date.now() };
     c.items.push(it); c.hold = { iid: it.id, at: stnNow(), by: 'Ann Old', set: Date.now() }; c.cstatus = 'Customer Hold';
     const n = mkCase('NEW-1', 'Queue', {}); n.credit = { n: 'Queue', at: Date.now(), q: 1 }; CASES.push(n);
@@ -78,7 +78,7 @@ const SHOTS = process.env.SHOTS || '/home/claude/build';
   r = await p.evaluate(async () => { const c = mkCase('MGR-1', 'Jeff Bote', {}); CASES.push(c); await new Promise(r => setTimeout(r, 2000)); return c.owner; });
   ok(r === 'Jeff Bote', 'a case held by a manager is not moved');
   // with someone online at EOS: also to the Queue (Dec 22)
-  r = await p.evaluate(async () => { const c = mkCase('EOS-2', 'Ann Old', {}); c.credit = { n: 'Ann Old', at: Date.now() - 36e5 }; CASES.push(c); await new Promise(r => setTimeout(r, 2000)); return [c.owner, !!c.qho]; });
+  r = await p.evaluate(async () => { const c = mkCase('EOS-2', 'Ann Old', {}); c.ts -= 864e5; c.credit = { n: 'Ann Old', at: Date.now() - 36e5 }; CASES.push(c); await new Promise(r => setTimeout(r, 2000)); return [c.owner, !!c.qho]; });
   ok(r[0] === 'Queue' && r[1], 'with an agent online at EOS the case still goes to the Queue, not to them');
 
   // ---------- attendance log-in time ----------

@@ -49,6 +49,9 @@ function client(me) {
   vm.runInContext(app, ctx);
   // Dec 22: the automatic sharing of hand-over cases was removed; the older sections below may still call it, as a no-op
   vm.runInContext('var hoLoad=hoOpen,BALDONE={},BAL_LAST_ST="",rebalanceEos=()=>0,balanceOnSignIn=()=>0,balanceJoiners=()=>0,balanceCatchUp=()=>0,balWho=()=>"";', ctx);
+  // Dec 22 (b): the cases these older sections create belong to the time before the owner's EOS (newer ones stay with the owner:
+  // tests/live_dec22b.js, tests/rules_conflict_check.js)
+  vm.runInContext('heldSince=c=>c.credit&&c.credit.manTo===c.owner?+c.credit.manAt||0:0;', ctx);
   // test data: the app ships without a team until a schedule is uploaded; these checks use this sample team
   vm.runInContext("STAFF=" + JSON.stringify(SAMPLE_TEAM) + ";STAFF.forEach(p=>{p.sch=mkSch(p)});ensureMgrs(STAFF);", ctx);
   // the app always opens on the profile page and does not restore a saved profile; the test signs in as `me` directly
@@ -697,7 +700,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
   check('an unavailable agent is excluded from new assignments', A.run("pool().some(p=>p.name==='Karen Sabile')") === false);
   A.run('eosCheck()');
   check('still on shift: eosCheck leaves the cases with the unavailable owner', A.run("CASES.every(c=>c.owner==='Karen Sabile')") === true);
-  A.run("(()=>{const k=pers('Karen Sabile');k.days=[0,0,0,0,0,0,0];k.sch=['OFF','OFF','OFF','OFF','OFF','OFF','OFF']})()");
+  A.run("(()=>{const k=pers('Karen Sabile');const n=minOf(simNow()),T=m=>{m=((m%1440)+1440)%1440;return pad(Math.floor(m/60))+':'+pad(m%60)};k.days=[1,1,1,1,1,1,1];k.start=T(n-500);k.end=T(n-5);k.sch=mkSch(k)})()");   // their shift ended 5 minutes ago
   A.run('eosCheck()');
   check("at the owner's end of shift the cases go to the Queue", A.run("CASES.every(c=>c.owner==='Queue')") === true);
   A.run("ME={role:'manager',name:'Jeff Bote'};applyMe()");
@@ -1917,7 +1920,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     A.run("REAL.act.unshift({...CASEHIST['HX-1'][0]});rebuildLogs()");
     check('an entry found in both places is shown once', A.run("getCase('HX-1').log.filter(l=>l.action==='Model number updated').length") === 1);
     A.run("closeCase()");
-    check('older entries show the date as well as the time', htmlSrc.includes('earlier days: date and time'));
+    check('every entry shows the date as well as the time (Dec 22 (b): also those of today)', A.run("fmtWhen(Date.now())").includes(A.run("new Intl.DateTimeFormat([],{month:'short',day:'numeric',timeZone:TZ}).format(new Date())")) && htmlSrc.includes('const logWhen=t=>fmtWhen(t)'));
     A.run("REAL.cases=REAL.cases.filter(c=>c.id!=='HX-1');CASES=REAL.cases");
   }
   // ---------- VM titles + New Year ----------
@@ -1949,6 +1952,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     await sleep(1500);
     check('another open screen leaves it alone while the lease is held', B.run('LEASE.id') === A.run('MYID') && B.run('eosLeader()') === false);
     A.run("LEASE.until=0;LEASE_T=Date.now()+1e9");   // A closes: its lease runs out
+    A.run("dbq.doc('config/eoslease').delete()"); await sleep(600);   // (the server gives it to nobody else while it is valid)
     B.run("LEASE.until=Date.now()-1;LEASE_T=0"); B.run('eosLeader()'); await sleep(2800);
     check('when that screen closes another one takes over', B.run('eosLeader()') === true);
   }

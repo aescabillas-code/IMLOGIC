@@ -22,6 +22,11 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         self._send(PAGE if self.path.startswith("/app") else HOST, "text/html; charset=utf-8")
     def do_POST(self):
+        global PAGE
+        if self.path == "/newbuild":                 # tests: the app is updated while pages are open
+            old, app.BUILD = app.BUILD, "new" + app.BUILD[3:]
+            PAGE = PAGE.replace('window.__BUILD="%s"' % old, 'window.__BUILD="%s"' % app.BUILD)
+            return self._send(json.dumps({"build": app.BUILD}), "application/json")
         m = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); sid, value = m["sid"], m.get("value")
         time.sleep(DELAY)
         with L:
@@ -29,7 +34,7 @@ class H(BaseHTTPRequestHandler):
                 pv = prev.get(sid)
                 if EARLY and isinstance(value, dict) and not (pv is not None and value.get("tick") == pv.get("tick") and value.get("cid") == pv.get("cid")):
                     bridge.handle(value); prev[sid] = value
-                last[sid] = bridge.reply(prev.get(sid)); out = {"reply": last[sid]}
+                last[sid] = bridge.reply(prev.get(sid)); last[sid]["build"] = app.BUILD; out = {"reply": last[sid]}
             else:
                 prev[sid], rerun = app.absorb(bridge, prev.get(sid), value, last.get(sid) or {}); out = {"rerun": rerun}
         self._send(json.dumps(out), "application/json")

@@ -65,7 +65,7 @@ const team = n => { const T = m => { m = ((m % 1440) + 1440) % 1440; return Stri
   await p.route(/^https?:/, r => r.abort()); await p.goto('file://' + path.join(root, 'web/im_logic.html')); await p.waitForTimeout(2000);
   const n = await p.evaluate(() => minOf(simNow()));
   await p.evaluate(([team]) => { STAFF = team; STAFF.forEach(x => x.sch = mkSch(x)); ensureMgrs(STAFF); STAFFLOADED = true; window.as = nm => { ME = { role: 'agent', name: nm }; applyMe(); SIM_USER = nm; render(); };
-    window.add = (id, own, o) => { const c = mkCase(id, own, Object.assign({ caseType: 'aruba', arubaNo: id, sev: 'Sev 2' }, o || {})); c.stAt = stnNow() - 5 * 60000; CASES.push(c); return c; };
+    window.add = (id, own, o) => { const c = mkCase(id, own, Object.assign({ caseType: 'aruba', arubaNo: id, sev: 'Sev 2' }, o || {})); c.stAt = stnNow() - 5 * 60000; c.ts -= 864e5;   /* from yesterday: before the owner's last EOS */ CASES.push(c); return c; };
     document.getElementById('landing').style.display = 'none'; CASES.length = 0; as('Karen Sabile'); add('C1', 'Karen Sabile'); add('C2', 'Karen Sabile', { csr: true }); add('C3', 'Karen Sabile', { hp: true }); render(); }, [team(n)]);
   let r = await p.evaluate(IM => ({ a: stOf({}).indexOf(IM) - stOf({}).indexOf(SVH), b: stOf({ csr: 1 }).includes(IM) }), IM);
   ok(r.a === 1 && r.b, 'the status is in the list (after Severity Verification), also for CSR only cases', r);
@@ -119,7 +119,7 @@ const team = n => { const T = m => { m = ((m % 1440) + 1440) % 1440; return Stri
 
   // ================================================================ two screens on the real server code
   const A = client({ role: 'agent', name: 'Karen Sabile' }); await A.run('initDb()'); await sleep(2000);
-  A.run(`STAFF=${JSON.stringify(team(A.run('minOf(simNow())')))};STAFF.forEach(p=>{p.sch=mkSch(p)});ensureMgrs(STAFF);STAFFLOADED=true;saveStaff(true);SIM_USER='Karen Sabile';for(const [i,o] of [['RT-1','Karen Sabile'],['RT-2','Gone Gary']]){const c=mkCase(i,o,{caseType:'aruba',arubaNo:i,sev:'Sev 2'});c.stAt=stnNow()-60000;CASES.unshift(c);logc(c,'Case created','Karen Sabile','t')}render()`); await sleep(2500);
+  A.run(`STAFF=${JSON.stringify(team(A.run('minOf(simNow())')))};STAFF.forEach(p=>{p.sch=mkSch(p)});ensureMgrs(STAFF);STAFFLOADED=true;saveStaff(true);SIM_USER='Karen Sabile';for(const [i,o] of [['RT-1','Karen Sabile'],['RT-2','Gone Gary']]){const c=mkCase(i,o,{caseType:'aruba',arubaNo:i,sev:'Sev 2'});c.stAt=stnNow()-60000;c.ts-=864e5;CASES.unshift(c);logc(c,'Case created','Karen Sabile','t')}render()`); await sleep(2500);
   const B = client({ role: 'agent', name: 'Haina Azuela' }); await B.run('initDb()'); await sleep(2500); B.run("SIM_USER='Haina Azuela'");
   const secs = X => X.run("stnSecs(getCase('RT-1'))"), hist = (X, re) => X.run(`getCase('RT-1').log.filter(l=>${re}.test(l.action)).length`);
   ok(B.run("!!getCase('RT-1')&&!!pers('Karen Sabile')"), 'cases and the schedule reach the second screen');

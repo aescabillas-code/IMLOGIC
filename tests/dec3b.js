@@ -96,8 +96,8 @@ const SH = process.env.SHOTS || '/home/claude/build';
     OTS.push({ id: 'live-ot', n: 'Haina Azuela', d: k, a, b: a + 60, s, e: s + 36e5, mins: 60, kind: 'far', reason: 'cover' });
     const st0 = H.status; eosAuxCheck(); const st1 = H.status; const after = onlineAgents(now).map(x => x.name);
     // a case held by Haina during her OT is not handed over
-    const c = mkCase('OTC-1', 'Haina Azuela', { caseType: 'foundation', account: 'A', recv: Date.now() }); CASES.unshift(c); eosCheck0(); const kept = getCase('OTC-1').owner;
-    OTS = OTS.filter(o => o.id !== 'live-ot'); eosCheck0(); const moved = getCase('OTC-1').owner;
+    const c = mkCase('OTC-1', 'Haina Azuela', { caseType: 'foundation', account: 'A', recv: Date.now() }); c.ts -= 60000; CASES.unshift(c); eosCheck0(); const kept = getCase('OTC-1').owner;
+    OTS = OTS.map(o => o.id === 'live-ot' ? Object.assign({}, o, { e: Date.now() - 1000 }) : o); EOSB.m = 0;   /* the OT ends */ eosCheck0(); const moved = getCase('OTC-1').owner;
     return { before, after, kept, moved, st0, st1 }; });
   ok(!r.before.includes('Haina Azuela') && r.after.includes('Haina Azuela') && r.st1 === 'available', 'a person on OT now joins the round robin (can be dealt cases; an end-of-shift Unavailable is lifted during OT) ' + JSON.stringify([r.before, r.after, r.st0, r.st1]));
   ok(r.kept === 'Haina Azuela' && r.moved !== 'Haina Azuela', 'their cases stay with them during the OT and are handed over when it ends ' + JSON.stringify([r.kept, r.moved]));
