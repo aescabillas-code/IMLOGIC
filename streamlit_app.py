@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import uuid
+import zlib
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote_plus
 
@@ -398,6 +399,7 @@ class MongoStore(MemStore):
         self.changes: Dict[str, Any] = {}        # collection -> recent (version, document id) changes made through this app
         self._logread: Dict[str, int] = {}       # collection -> version for which the change log in MongoDB was last read
         self._colls: Optional[Tuple[float, List[str]]] = None
+        self._infl: Dict[str, int] = {}          # collection -> saves whose change number is not known here yet
         self._first_ping()
         self._keepalive = threading.Thread(target=self._keepalive_loop, name="pet-mongo-keepalive", daemon=True)
         self._keepalive.start()
@@ -489,6 +491,8 @@ class MongoStore(MemStore):
         with self.lock:
             if self._vers is not None and time.monotonic() - self._vers_at < VERS_TTL:
                 return dict(self._vers)
+        with self.lock:
+            busy = {k for k, n in self._infl.items() if n > 0}
         try:
             fresh = self._run(lambda: {r["_id"]: int(r.get("v") or 0) for r in self.meta.find({}, {"v": 1})})   # never the change logs
         except DbDown:
@@ -502,6 +506,9 @@ class MongoStore(MemStore):
             for k, v in cur.items():                # a counter never goes backwards (a write may have finished meanwhile)
                 if v > fresh.get(k, 0):
                     fresh[k] = v
+            for k in busy | {k for k, n in self._infl.items() if n > 0}:   # Dec 22 (b): a save of ours is just finishing: its own
+                if k in cur:                                             # thread announces it together with which document it was
+                    fresh[k] = cur[k]
             self._vers, self._vers_at = fresh, time.monotonic()
             return dict(fresh)
 
@@ -511,21 +518,36 @@ class MongoStore(MemStore):
     def _bump(self, c: str, i: Optional[str] = None) -> None:
         from pymongo import ReturnDocument
 
-        r = self._run(lambda: self.meta.find_one_and_update({"_id": c}, {"$inc": {"v": 1}}, upsert=True, projection={"v": 1},
-                                                            return_document=ReturnDocument.AFTER))
-        if r and "v" in r:
-            self._log_db(c, int(r["v"]), i)
         with self.lock:
-            if self._vers is not None:
-                nv = int(r["v"]) if r and "v" in r else self._vers.get(c, 0) + 1
-                self._vers[c] = max(nv, self._vers.get(c, 0) + 1)
-            if r and "v" in r:
-                self._log_change(c, int(r["v"]), i)
-            if self._colls is not None and c not in self._colls[1]:
-                self._colls = (self._colls[0], self._colls[1] + [c])
-            for k in [k for k in self._reads if k[1] == c]:
-                self._reads.pop(k, None)
-            self._snap = None
+            self._infl[c] = self._infl.get(c, 0) + 1
+        r = None
+        try:
+            r = self._run(lambda: self.meta.find_one_and_update({"_id": c}, {"$inc": {"v": 1}}, upsert=True, projection={"v": 1},
+                                                                return_document=ReturnDocument.AFTER))
+        finally:
+            with self.lock:
+                self._infl[c] = max(0, self._infl.get(c, 1) - 1)
+                nv = int(r["v"]) if r and "v" in r else None
+                if nv is not None:
+                    self._log_change(c, nv, i)
+                if self._vers is not None and r is not None:
+                    have = self._vers.get(c, 0)
+                    if nv is None:
+                        self._vers[c] = have + 1
+                    elif not self._infl[c] or not have:
+                        self._vers[c] = max(nv, have)
+                    else:                                # other saves are still finishing: only up to the last gap-free number
+                        known = {x[0] for x in list(self.changes.get(c) or [])[-200:]}
+                        while have + 1 in known:
+                            have += 1
+                        self._vers[c] = have
+                if self._colls is not None and c not in self._colls[1]:
+                    self._colls = (self._colls[0], self._colls[1] + [c])
+                for k in [k for k in self._reads if k[1] == c]:
+                    self._reads.pop(k, None)
+                self._snap = None
+        if nv is not None:
+            self._log_db(c, nv, i)
 
     # Dec 8: the change log is also kept in MongoDB, next to each change counter (`_meta.<collection>.log`, the last
     # CHANGE_LOG_DB [version, document id] pairs). After a server restart, or for a change saved by another server process,
@@ -959,7 +981,16 @@ def _id(doc_id: Any) -> str:
 
 
 MERGE_FIELDS = ("items", "orders", "mwUp", "sh", "stH", "hist", "ownh", "credits")
-_MERGE_LOCK = threading.RLock()
+# Dec 22 (b): a save that first reads what is stored (merging) locks only ITS document. Before, one lock was shared by every
+# case and one more by every request of every person, so at the busiest hour each save waited for all the others.
+_DOC_LOCKS = [threading.RLock() for _ in range(256)]
+_ATT_LOCKS = [threading.RLock() for _ in range(64)]     # a set of their own: a sign-in holds its lock while it saves the log-in
+
+
+def _doc_lock(c: str, i: str) -> Any:
+    if c == "att":
+        return _ATT_LOCKS[zlib.crc32(str(i).encode("utf-8")) % len(_ATT_LOCKS)]
+    return _DOC_LOCKS[zlib.crc32(("%s/%s" % (c, i)).encode("utf-8")) % len(_DOC_LOCKS)]
 
 
 def _mkey(x: Any) -> str:
@@ -1004,12 +1035,36 @@ def arr_merge(base: Any, loc: Any, rem: Any) -> Any:
     return out
 
 
+OWN_FIELDS = ("owner", "qho", "credit", "credits", "ownh", "xfer", "eos", "bal", "hop", "rr", "nw", "xreq")
+
+
+def _man_at(d: Any) -> float:
+    c = d.get("credit") if isinstance(d, dict) else None
+    return _num(c.get("manAt")) if isinstance(c, dict) else 0.0
+
+
+def own_guard(store: Any, c: str, i: str, fields: Dict[str, Any], own: Any) -> Optional[str]:
+    """Dec 22 (b): an automatic move (end of shift, new case waiting) says which owner it moved the case away from
+    (`own.from`) and the time of the last transfer by hand it knew (`own.manAt`). If somebody transferred the case in the
+    meantime, their transfer stays: the automatic move is left out. Returns the owner kept, or None."""
+    if c != "cases" or not isinstance(own, dict) or "owner" not in fields:
+        return None
+    cur = store.get_fresh(c, i, ["owner", "credit"]) if hasattr(store, "get_fresh") else store.get(c, i)
+    if not isinstance(cur, dict):
+        return None
+    if _pkey(cur.get("owner")) == _pkey(own.get("from")) and _man_at(cur) <= _num(own.get("manAt")):
+        return None
+    for f in OWN_FIELDS:
+        fields.pop(f, None)
+    return str(cur.get("owner") or "")
+
+
 def merged_patch(store: Any, c: str, i: str, fields: Dict[str, Any], base: Any) -> bool:
-    """Apply a patch; list fields named in base are merged with the saved list first (one save at a time)."""
+    """Apply a patch; list fields named in base are merged with the saved list first (one save of a document at a time)."""
     base = {k: v for k, v in (base or {}).items() if k in MERGE_FIELDS and isinstance(v, list) and isinstance(fields.get(k), list)} if isinstance(base, dict) else {}
     if not base:
         return store.patch(c, i, fields)
-    with _MERGE_LOCK:
+    with _doc_lock(c, i):
         cur = store.get_fresh(c, i, list(base)) if hasattr(store, "get_fresh") else store.get(c, i)
         if cur is None:
             return False
@@ -1152,7 +1207,8 @@ def staff_keep_status(old: Any, new: Any) -> Any:
     ol, nl = old.get("list"), new.get("list")
     if not isinstance(ol, list) or not isinstance(nl, list):
         return new
-    stored = {_pkey(p.get("name")): p for p in ol if isinstance(p, dict) and p.get("name")}
+    lim = now_ms() + FUTURE_MS             # a time in the future (a computer with a wrong clock) counts as unknown
+    stored = {_pkey(p.get("name")): p for p in ol if isinstance(p, dict) and p.get("name") and _num(p.get("stTs")) <= lim}
     out, changed = [], False
     for p in nl:
         o = stored.get(_pkey(p.get("name"))) if isinstance(p, dict) else None
@@ -1172,6 +1228,134 @@ def staff_keep_status(old: Any, new: Any) -> Any:
     new = dict(new)
     new["list"] = out
     return new
+
+
+FUTURE_MS = 60_000
+
+
+def _same(a: Any, b: Any) -> bool:
+    return json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
+
+
+def staff_merge(cur: Any, new: Any, base: Any) -> Any:
+    """Dec 22 (b): the shift schedule is one document. A screen that saves it also sends the copy it started from (`base`);
+    only what that screen changed is applied to what is saved now, person by person and day by day, so a screen that is
+    behind can no longer put back an older schedule."""
+    if not isinstance(cur, dict) or not isinstance(new, dict) or not isinstance(base, list) or not base:
+        return new
+    cl, nl = cur.get("list"), new.get("list")
+    if not isinstance(cl, list) or not cl or not isinstance(nl, list):
+        return new
+    km = lambda l: {_pkey(p.get("name")): p for p in l if isinstance(p, dict) and p.get("name")}  # noqa: E731
+    cm, bm, out, seen = km(cl), km(base), [], set()
+    for n in nl:
+        k = _pkey(n.get("name")) if isinstance(n, dict) else ""
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        c, b = cm.get(k), bm.get(k)
+        if c is None:
+            if b is None or not _same(b, n):     # added here, or changed here after being removed elsewhere
+                out.append(n)
+            continue
+        q = dict(c)
+        for f in set(b or {}) | set(n):
+            bv, nv = (b or {}).get(f), n.get(f)
+            if b is not None and _same(bv, nv):
+                continue
+            if isinstance(nv, dict) and isinstance(bv, dict) and isinstance(c.get(f), dict):
+                d = dict(c[f])                    # monthly schedule: day by day
+                for x in set(bv) | set(nv):
+                    if not _same(bv.get(x), nv.get(x)):
+                        if x in nv:
+                            d[x] = nv[x]
+                        else:
+                            d.pop(x, None)
+                q[f] = d
+            elif f in n:
+                q[f] = nv
+            else:
+                q.pop(f, None)
+        out.append(q)
+    for k, c in cm.items():
+        if k not in seen and k not in bm:         # added on another screen in the meantime
+            out.append(c)
+    res = dict(new)
+    res["list"] = out
+    if isinstance(cur.get("rgh"), dict) and isinstance(new.get("rgh"), dict):
+        res["rgh"] = {**cur["rgh"], **new["rgh"]}
+    return res
+
+
+def staff_status(store: Any, items: Any) -> int:
+    """Dec 22 (b): a status change (Available, aux, EOS, IM POC) sends only the people it is about; the server writes it onto
+    the schedule as saved now. The newest change of a person wins; the schedule itself is never touched."""
+    with _doc_lock("config", "staff"):
+        cur = store.get_fresh("config", "staff") if hasattr(store, "get_fresh") else store.get("config", "staff")
+        if not isinstance(cur, dict) or not isinstance(cur.get("list"), list):
+            raise ApiError("not_found", "No shift schedule saved yet")
+        now = now_ms()
+        want = {_pkey(x.get("name")): x for x in (items if isinstance(items, list) else [])[:300] if isinstance(x, dict) and x.get("name")}
+        out, n = [], 0
+        for p in cur["list"]:
+            x = want.get(_pkey(p.get("name"))) if isinstance(p, dict) else None
+            old = _num(p.get("stTs")) if x is not None else 0
+            if x is None or (old > min(_num(x.get("stTs")), now) and old <= now + FUTURE_MS):
+                out.append(p)
+                continue
+            q = {k: v for k, v in p.items() if k not in STATUS_FIELDS}
+            q.update({f: x[f] for f in STATUS_FIELDS if f in x})
+            q["stTs"] = min(_num(x.get("stTs")) or now, now)
+            n += not _same(p, q)
+            out.append(q)
+        if n:
+            store.put("config", "staff", dict({k: v for k, v in cur.items() if k != "_updated"}, list=out, ts=now))
+        return n
+
+
+def config_put(store: Any, i: str, body: Dict[str, Any], base: Any) -> Dict[str, Any]:
+    """Settings several screens write. Returns {} when saved, or {"kept": <what stays>} when a newer copy is already stored."""
+    now = now_ms()
+    if i not in ("eoslease", "cod", "staff"):
+        store.put("config", i, body)
+        return {}
+    with _doc_lock("config", i):
+        cur = store.get_fresh("config", i) if hasattr(store, "get_fresh") else store.get("config", i)
+        cur = {k: v for k, v in cur.items() if k != "_updated"} if isinstance(cur, dict) else None
+        if i == "eoslease" and cur and str(cur.get("id")) != str(body.get("id")) and now < _num(cur.get("until")) <= now + FUTURE_MS:
+            return {"kept": cur}                  # one screen at a time runs the end-of-shift check
+        if i == "eoslease":
+            body = dict(body, until=now + 20000, ts=now)
+        elif i == "cod":                          # IM POC on duty: the latest choice wins, also when it arrives late
+            body = dict(body, ts=min(_num(body.get("ts")) or now, now))
+            if cur and _num(body["ts"]) < _num(cur.get("ts")) <= now + FUTURE_MS:
+                return {"kept": cur}
+        elif i == "staff":
+            sent = body
+            body = staff_keep_status(cur, staff_merge(cur, body, base))
+            if not _same(sent.get("list"), body.get("list")):     # not exactly what that screen has: it takes in the result
+                body = dict(body, ts=max(now, int(_num(body.get("ts"))) + 1))
+        store.put("config", i, body)
+    return {}
+
+
+def _put_merged(store: Any, c: str, i: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    if c == "att":
+        body = att_keep_first(store.get(c, i), body)
+    elif c == "avail":
+        body = avail_keep_signins(store.get(c, i), body)
+        att = body.pop("att", None) if isinstance(body, dict) else None
+        if isinstance(att, dict) and isinstance(att.get("id"), str) and isinstance(att.get("doc"), dict):
+            try:   # Dec 3: the log-in of the shift is saved by the server together with the sign-in (cannot get lost)
+                aid = _id(att["id"])
+                with _doc_lock("att", aid):
+                    store.put("att", aid, att_keep_first(store.get("att", aid), _body(att["doc"])))
+            except Exception:  # noqa: BLE001
+                pass
+    else:                                # Dec 3 (c): tasks, and calendar items with subtasks (ticked on two screens at once)
+        body = task_merge(store.get(c, i), body)
+    store.put(c, i, body)
+    return {"id": i, "version": store.version(c)}
 
 
 def execute(store: MemStore, op: str, a: Dict[str, Any]) -> Any:
@@ -1201,30 +1385,29 @@ def execute(store: MemStore, op: str, a: Dict[str, Any]) -> Any:
     if op == "put":
         c, i = _coll(a.get("c")), _id(a.get("id"))
         body = _body(a.get("data"))
-        if c == "att":
-            body = att_keep_first(store.get(c, i), body)
-        elif c == "avail":
-            body = avail_keep_signins(store.get(c, i), body)
-            att = body.pop("att", None) if isinstance(body, dict) else None
-            if isinstance(att, dict) and isinstance(att.get("id"), str) and isinstance(att.get("doc"), dict):
-                try:   # Dec 3: the log-in of the shift is saved by the server together with the sign-in (cannot get lost)
-                    aid = _id(att["id"])
-                    store.put("att", aid, att_keep_first(store.get("att", aid), _body(att["doc"])))
-                except Exception:  # noqa: BLE001
-                    pass
-        elif c == "config" and i == "staff":
-            body = staff_keep_status(store.get(c, i), body)
-        elif c in ("tasks", "cal"):          # Dec 3 (c): calendar items have subtasks too (ticked on two screens at once)
-            body = task_merge(store.get(c, i), body)
+        if c == "config":
+            return {"id": i, "version": store.version(c), **config_put(store, i, body, a.get("base"))}
+        if c in ("att", "avail", "tasks", "cal"):   # read, merge, write: one at a time for the same document
+            with _doc_lock(c, i):
+                return _put_merged(store, c, i, body)
         store.put(c, i, body)
         return {"id": i, "version": store.version(c)}
+    if op == "status":
+        return {"n": staff_status(store, a.get("list")), "version": store.version("config")}
     if op == "patch":
         c, i = _coll(a.get("c")), _id(a.get("id"))
         data = dict(a.get("data") or {}) if isinstance(a.get("data"), dict) else a.get("data")
         base = data.pop("__base", None) if isinstance(data, dict) else None
-        if not merged_patch(store, c, i, _body(data), base):
-            raise ApiError("not_found", "Document not found")
-        return {"id": i, "version": store.version(c)}
+        own = data.pop("__own", None) if isinstance(data, dict) else None
+        body = _body(data)
+        with _doc_lock(c, i):
+            kept = own_guard(store, c, i, body, own)
+            if not merged_patch(store, c, i, body, base):
+                raise ApiError("not_found", "Document not found")
+        out = {"id": i, "version": store.version(c)}
+        if kept is not None:
+            out["kept"] = kept
+        return out
     if op == "delete":
         c, i = _coll(a.get("c")), _id(a.get("id"))
         store.delete(c, i)
@@ -1270,6 +1453,10 @@ def execute(store: MemStore, op: str, a: Dict[str, Any]) -> Any:
 
 
 # ============================================================================= browser <-> server protocol
+SLOW_OPS = ("pet_", "bridge_")          # requests to the PET Station database
+SLOW_WAIT = 1.0                         # seconds a message waits for them; later answers go out with the next reply
+
+
 class Bridge:
     """Server side of the component protocol (see web/shim.js). Framework independent, so it can be tested."""
 
@@ -1280,7 +1467,10 @@ class Bridge:
         self.have: Dict[str, Dict[str, int]] = {}       # cid -> {collection: version the browser holds}
         self.acked: Dict[str, Dict[str, float]] = {}    # cid -> {request id: when}: answered and acknowledged (Dec 3: a copy sent again is not applied twice)
         self.err: Optional[str] = None
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()                     # only for the tables above, never held during database work
+        self.cl: Dict[str, Any] = {}                     # cid -> lock: one message of the same browser at a time
+        self.slow: Dict[str, set] = {}                   # cid -> request ids still being answered in the background
+        self._pool = None
         self._sizes: Dict[Tuple[str, int], int] = {}     # (collection, version) -> JSON size of the whole collection
 
     def _size(self, c: str, one: Dict[str, Any]) -> int:
@@ -1299,43 +1489,81 @@ class Bridge:
             self._sizes[key] = n
         return n
 
+    def _one(self, r: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            res = {"ok": execute(self.store, str(r.get("op")), r.get("a") or {})}
+            self.err = None
+            return res
+        except ApiError as ex:
+            return {"err": {"code": ex.code, "message": ex.message}}
+        except Exception as ex:  # noqa: BLE001  database errors: report to the browser, keep going
+            self.err = f"{ex.__class__.__name__}: {str(ex)[:200]}"
+            retry = isinstance(ex, DbDown) or is_transient(ex)
+            return {"err": {"code": "unavailable", "message": "Database unavailable", "retry": retry}}
+
     def handle(self, msg: Dict[str, Any]) -> None:
+        """Dec 22 (b): the requests of one browser are handled one after another, those of different browsers side by side.
+        Before, one lock was held for everyone while the database worked: at the busiest hour every save waited behind all
+        the others, later messages replaced unread ones, and a refresh in between lost the change."""
         cid = str(msg.get("cid") or "?")
         with self.lock:
             now = time.time()
             self.seen[cid] = now
             for old in [k for k, t in self.seen.items() if now - t > 900]:      # forget browsers that went away
-                self.seen.pop(old, None)
-                self.done.pop(old, None)
-                self.have.pop(old, None)
-                self.acked.pop(old, None)
+                for t in (self.seen, self.done, self.have, self.acked, self.cl, self.slow):
+                    t.pop(old, None)
             have = msg.get("have")
             if isinstance(have, dict):
                 self.have[cid] = {str(k)[:80]: int(v) for k, v in list(have.items())[:60] if isinstance(v, (int, float))}
-            bucket = self.done.setdefault(cid, {})
-            done = self.acked.setdefault(cid, {})
-            for rid in msg.get("ack") or []:
-                if bucket.pop(str(rid), None) is not None:
-                    done[str(rid)] = now
-            if len(done) > 3000:
-                for k in sorted(done, key=done.get)[:1000]:
-                    done.pop(k, None)
-            if len(bucket) > 400:                  # Dec 7 (a): a browser that stops acknowledging cannot pile up answers in memory
-                for k in list(bucket)[:len(bucket) - 300]:
-                    bucket.pop(k, None)
-            for r in msg.get("reqs") or []:
+            mine = self.cl.setdefault(cid, threading.Lock())
+        with mine:
+            with self.lock:
+                bucket = self.done.setdefault(cid, {})
+                done = self.acked.setdefault(cid, {})
+                slow = self.slow.setdefault(cid, set())
+                for rid in msg.get("ack") or []:
+                    if bucket.pop(str(rid), None) is not None:
+                        done[str(rid)] = now
+                if len(done) > 3000:
+                    for k in sorted(done, key=done.get)[:1000]:
+                        done.pop(k, None)
+                if len(bucket) > 400:              # Dec 7 (a): a browser that stops acknowledging cannot pile up answers in memory
+                    for k in list(bucket)[:len(bucket) - 300]:
+                        bucket.pop(k, None)
+                todo = [r for r in (msg.get("reqs") or []) if isinstance(r, dict) and str(r.get("id")) not in bucket
+                        and str(r.get("id")) not in done and str(r.get("id")) not in slow]
+            waits = []
+            for r in todo:
                 rid = str(r.get("id"))
-                if rid in bucket or rid in done:
+                if rid in bucket:
                     continue
+                if str(r.get("op")).startswith(SLOW_OPS):
+                    waits.append(self._later(cid, rid, r, bucket, slow))
+                    continue
+                res = self._one(r)
+                with self.lock:
+                    bucket[rid] = res
+            end = time.monotonic() + SLOW_WAIT     # usually quick: then the answer still goes out with this very reply
+            for f in waits:
                 try:
-                    bucket[rid] = {"ok": execute(self.store, str(r.get("op")), r.get("a") or {})}
-                    self.err = None
-                except ApiError as ex:
-                    bucket[rid] = {"err": {"code": ex.code, "message": ex.message}}
-                except Exception as ex:  # noqa: BLE001  database errors: report to the browser, keep going
-                    self.err = f"{ex.__class__.__name__}: {str(ex)[:200]}"
-                    retry = isinstance(ex, DbDown) or is_transient(ex)
-                    bucket[rid] = {"err": {"code": "unavailable", "message": "Database unavailable", "retry": retry}}
+                    f.result(timeout=max(0.0, end - time.monotonic()))
+                except Exception:  # noqa: BLE001  still working: the answer follows with one of the next replies
+                    pass
+
+    def _later(self, cid: str, rid: str, r: Dict[str, Any], bucket: Dict[str, Any], slow: set) -> Any:
+        """The PET Station database (another app's) can be slow: it is asked in the background and never holds up a save."""
+        with self.lock:
+            if self._pool is None:
+                from concurrent.futures import ThreadPoolExecutor
+                self._pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="pet-slow")
+            slow.add(rid)
+
+        def job():
+            res = self._one(r)
+            with self.lock:
+                bucket[rid] = res
+                slow.discard(rid)
+        return self._pool.submit(job)
 
     def reply(self, msg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         vers: Optional[Dict[str, int]]
@@ -1361,7 +1589,7 @@ class Bridge:
         with self.lock:
             res = dict(self.done.get(cid, {}))
             have = dict(self.have.get(cid) or {})
-        out = {**base, "synced": True, "res": res}
+        out = {**base, "synced": True, "res": res, "re": "%s:%s" % (cid, msg.get("tick"))}
         # Speed: a collection that changed since the browser last read it is sent right here, so the browser does not
         # have to ask for it (one round trip less before another person's change shows up on screen).
         # Faster still: when the server knows exactly which documents changed since the browser's copy, only those are
@@ -1445,7 +1673,7 @@ def absorb(bridge: Bridge, prev: Optional[Dict[str, Any]], value: Optional[Dict[
     if value.get("reqs") or value.get("ack"):
         return slim(value), True               # answers to deliver: one more run (cheaper than building the reply twice)
     fresh = bridge.reply(value)
-    strip = lambda r: {k: v for k, v in r.items() if k != "now"}  # noqa: E731
+    strip = lambda r: {k: v for k, v in r.items() if k not in ("now", "re", "build")}  # noqa: E731
     return slim(value), strip(fresh) != strip(reply)
 
 
@@ -1453,10 +1681,27 @@ def absorb(bridge: Bridge, prev: Optional[Dict[str, Any]], value: Optional[Dict[
 BUILD = ""                     # build of the page being served (set by build_frontend)
 
 
-def _frontend():
-    """(page directory, build) — cached once per server process by main()."""
+def _frontend(sig: Any = None) -> Tuple[str, str]:
+    """(page directory, build) — built once per server process for each version of the page files (`sig`)."""
     d = build_frontend()
     return d, BUILD
+
+
+_FE: Dict[str, Any] = {"sig": None, "out": None}
+
+
+def live_frontend(st: Any) -> Tuple[str, str]:
+    """Dec 22 (b): looks at the page files on every message (two quick file checks): after an update of the app the open
+    pages hear about the new version without waiting for a restart of the server."""
+    try:
+        sig = tuple((f.stat().st_mtime_ns, f.stat().st_size) for f in (ROOT / "web" / "im_logic.html", ROOT / "web" / "shim.js"))
+        if _FE["out"] is None or sig != _FE["sig"]:
+            _FE["out"] = st.cache_resource(show_spinner=False)(_frontend)(sig)
+            _FE["sig"] = sig
+    except Exception:  # noqa: BLE001  files being replaced right now: keep the page we have, look again with the next message
+        if _FE["out"] is None:
+            raise
+    return _FE["out"]
 
 
 def build_frontend() -> str:
@@ -1486,7 +1731,9 @@ def build_frontend() -> str:
     page = re.sub(r'(<img id="landing-img(?:-m)?"[^>]*?)src="data:(image/[a-z+]+);base64,([A-Za-z0-9+/=]+)"', _pull, page)
     f = d / "index.html"
     if not f.exists() or f.read_text(encoding="utf-8") != page:
-        f.write_text(page, encoding="utf-8")
+        tmp = d / ("index.%d.tmp" % threading.get_ident())
+        tmp.write_text(page, encoding="utf-8")
+        os.replace(tmp, f)                       # in one step: a page loading right now never gets half a file
     return str(d)
 
 
@@ -1538,6 +1785,7 @@ def main() -> None:
 
     @st.cache_resource(show_spinner=False)             # no spinner above the app: it would move the app and reload it (white screen)
     def boot():
+        # server code of Dec 22 (b): changing this line makes Streamlit start the new storage code after an update
         store, err = make_store()
         return store, Bridge(store), err
 
@@ -1557,7 +1805,7 @@ def main() -> None:
     # Dec 3 (c): the build is read from the cached build on every run. Streamlit runs this whole file again now and then;
     # BUILD was then blank, the app's frame got another key and Streamlit rebuilt it: a white screen, then a reload.
     global BUILD
-    fe = st.cache_resource(show_spinner=False)(_frontend)()
+    fe = live_frontend(st)
     BUILD = fe[1]
     component = components.declare_component("pet_station", path=fe[0])
 
@@ -1593,25 +1841,63 @@ def main() -> None:
             raise
 
 
-def _ckey() -> str:
-    """The app's frame always has the same key, so Streamlit never rebuilds it (a rebuilt frame is a white screen and a
-    reload). Dec 3 (c): the key no longer carries the build; pages on an older build reload themselves in the background
-    (shim.js: only while the tab is hidden or the person is idle)."""
-    return "pet_station"
+FORCE_AFTER = 90.0             # seconds an open page of an older version gets to refresh by itself (it shows a notice first)
+
+
+def _ckey(st: Any = None) -> str:
+    """The app's frame keeps the same key, so Streamlit never rebuilds it by itself (a rebuilt frame is a reload).
+    Dec 22 (b): the only exception is a page of an older version, see _force_new."""
+    try:
+        return str((st.session_state.get("frame_key") if st is not None else None) or "pet_station")
+    except Exception:  # noqa: BLE001
+        return "pet_station"
+
+
+def _force_new(st: Any, msg: Any) -> bool:
+    """Dec 22 (b): everyone gets a new version. A page says which build it is (`b`). Pages of this version refresh themselves
+    after a short notice; a page from before (no `b`), or one that did not refresh within FORCE_AFTER, gets a new frame,
+    which loads the new version. Its changes are already saved here or wait in the browser and are sent by the new page.
+    Once per build, so it can never go round in circles."""
+    if not BUILD or not isinstance(msg, dict) or not msg.get("cid"):
+        return False
+    if str(msg.get("b") or "") == BUILD:
+        if st.session_state.get("stale_at"):
+            st.session_state["stale_at"] = None
+        return False
+    key = "pet_station_" + BUILD
+    if _ckey(st) == key:
+        return False
+    if msg.get("b"):
+        at = st.session_state.get("stale_at")
+        if not (isinstance(at, (list, tuple)) and at[0] == BUILD):
+            st.session_state["stale_at"] = [BUILD, time.time()]
+            return False
+        if time.time() - at[1] < FORCE_AFTER:
+            return False
+    st.session_state["frame_key"] = key
+    st.session_state["stale_at"] = None
+    return True
 
 
 def _bridge_run(st, component, bridge: "Bridge") -> None:
+    global BUILD
+    try:
+        BUILD = live_frontend(st)[1] or BUILD
+    except Exception:  # noqa: BLE001
+        pass
     prev = st.session_state.get("last_msg")
     # Speed: the message the browser just sent is already in the session state when this run starts. Handling it before
     # the page is drawn puts the answer into this same run (one run per request instead of two). If it is not there,
     # the lines below still handle it exactly as before.
     try:
-        early = st.session_state.get(_ckey())
+        early = st.session_state.get(_ckey(st))
         if isinstance(early, dict) and early.get("cid") and early.get("tick") is not None:
             if not (prev is not None and early.get("tick") == prev.get("tick") and early.get("cid") == prev.get("cid")):
                 bridge.handle(early)
                 prev = slim(early)
                 st.session_state["last_msg"] = prev
+            if _force_new(st, early):
+                prev = st.session_state["last_msg"] = None      # the new frame starts from the beginning
     except Exception:  # noqa: BLE001
         pass
     # Steady page (Nov 17): whatever goes wrong on the server, the app's frame is always drawn (an error here would replace
@@ -1624,7 +1910,7 @@ def _bridge_run(st, component, bridge: "Bridge") -> None:
     if isinstance(reply, dict):
         reply["build"] = BUILD
     reply = json_safe(reply)
-    value = component(reply=reply, key=_ckey(), default=None)
+    value = component(reply=reply, key=_ckey(st), default=None)
     try:
         prev, rerun = absorb(bridge, prev, value, reply)
     except Exception:  # noqa: BLE001

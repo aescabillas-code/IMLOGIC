@@ -173,6 +173,44 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 22 (b): saves at the busiest hour, one clock and time zone, cases that stay, IM POC, forced refresh
+
+**After uploading this version, reboot the app once** (Streamlit Cloud: Manage app > Reboot), so the new server code starts.
+
+**Changes that were not saved at a certain time of day**
+- The server handled the requests of everybody one after another, behind one lock, and asked the PET Station database inside it.
+  With many people online a save waited seconds; later messages replaced it and a refresh in between lost it. Now each browser
+  has its own line, documents are locked one by one, and PET Station requests run in the background.
+  Simulation, 60 ms per database call, 30 people: a save took 5.1 s (typical), now 0.12 s.
+- Every quiet check ran the server code twice (the `build` field made the answer look different each time): now once.
+- **IM POC on duty** (`config/cod`): the latest choice wins (`ts`, checked by the server). It is kept in the browser's outbox and
+  sent again after a refresh. A time in the future, left by a computer with a wrong clock, no longer blocks later changes.
+- **Status changes** send only the people they are about (operation `status`), never the whole schedule.
+- **Schedule saves** carry the copy they started from (`base`): only what was changed is applied, person by person, day by day.
+- **Automatic moves** carry the owner they moved the case from (`__own`): a transfer made by hand at the same moment stays.
+- The end-of-shift check runs only on a screen whose data is up to date and whose lease the server confirmed.
+
+**One clock, one time zone**
+- A computer whose clock is more than 30 s off uses the server's time in the whole app (shim.js, `clockSet`). Before, its
+  transfers, shift ends and station clock were wrong by that much on every screen: this also kept the SLA running after
+  *On Hold - Handed Over to India IM* was set.
+- Default team timezone: **Asia/Manila** (was: each computer's own). Settings > Timezone & Data still changes it for everyone.
+
+**Cases and the Queue**
+- At EOS only the cases the person already had go to the Queue. A case they receive, add or reopen after their shift stays with
+  them until their next EOS; also for people who are not on the schedule (coordinators, profiles).
+- The IM POC on duty and the coordinators are in the transfer lists (one case and several), without approval. They still get
+  no cases automatically.
+- A PET refresh never replaces a hold status.
+
+**A new version reaches everyone**
+- Open pages show a notice and refresh by themselves: after 10 s, or up to 60 s while something is typed or a window is open.
+  Unsent changes go first. Pages that do not (older versions, or after 90 s) get a new frame from the server, once per version.
+
+**Dates**: the checklist (added, completed, acknowledged, edited, reminder set) and the case history always show date and time.
+
+Tests: `tests/live_dec22b.js`, `tests/test_dec22b.py`, `tests/rules_conflict_check.js`.
+
 ## Dec 22: case status "On Hold - Handed Over to India IM"; end-of-shift cases go to the Queue, manual transfer only
 
 **On Hold - Handed Over to India IM** (case status, after Severity Verification; also for CSR only cases)
@@ -1383,7 +1421,7 @@ Never commit `.env` or `secrets.toml`.
 
 * **Cases:** Add Case asks whether you are entering an Aruba, AT&T or Foundation case, plus the day/time the case was received on the PET queue. A Foundation case is entered with its **SFDC Case ID** (that is its case ID) and its case detail has the SFDC Case ID only, no RITM. Inside the case: severity beside the Case ID, case status (FE Name, Tracking Number, Service Window, Scheduled, TR2, Resolved), multiple SFDC Case IDs, RITM number (Aruba), model number, lift required, maintenance window (start and end can be edited; every edit is written to the case history), part ordered / part delivered / CE arrival times. Closing needs all of these, then asks whether the SLA was met or missed (with the responsible party if missed). A RITM reminder pops up after closing.
 * **Reports (Settings → Reports):** styled weekly Excel report, a report builder (choose, rename and reorder columns, save templates) and a dashboard with graphs.
-* **Timezone and Data:** Settings → Timezone and Data sets the timezone for case times and the shift schedule (shared by everyone; a manager/coordinator changes it). Default is each device's own timezone.
+* **Timezone and Data:** Settings → Timezone and Data sets the timezone for case times and the shift schedule (shared by everyone; a manager/coordinator changes it). Default: Asia/Manila (until Dec 22: each device's own timezone).
 * **Account names:** the same tab holds the account list. A manager/coordinator uploads an Excel or CSV file (one account name per row in the first column; a header row, blanks and duplicates are skipped; a template can be downloaded) and it replaces the previous list. The list feeds the optional **Account name** dropdown in Add Case and in Case Details (the account can be changed later and is logged). Accounts already saved on cases are kept if the list is replaced. The list is stored in the shared database as `config/accounts` (or on the device in local mode). Account Name is also available as a column in the report builder.
 * **Bulk case upload (Timezone and Data → Upload cases):** a manager/coordinator uploads an Excel/CSV file; *Template* downloads `PET_Bulk_Case_Entry_Template.xlsx` with every case field plus the **case type** (Aruba / AT&T / Foundation), dropdowns and an Instructions sheet. Case type, case number (SFDC Case ID for Foundation), account name (must be in the account list) and the received time are needed per row; the rest is needed before a case can be closed. A preview lists rows with problems (skipped). **Only one reminder alert is created for the whole upload** and the new owners get **no assignment notification**.
 * **Real account names:** accounts in the app/database are pseudonyms. Put the real names in Streamlit secrets as an `[ACCOUNT_REAL_NAMES]` table (`"Pseudonym" = "Real name"`, see `.streamlit/secrets.toml.example`) or as JSON in the `ACCOUNT_REAL_NAMES` variable. When an Excel report is downloaded the server swaps pseudonyms for real names (only for the accounts in that report); the screen, preview and database keep pseudonyms.
