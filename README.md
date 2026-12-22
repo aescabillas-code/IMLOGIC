@@ -173,6 +173,48 @@ position, so claiming a seat, passwords, sign-up and email sign-in work exactly 
 Cruz, Arianne Escabillas and the Director keep their fixed seats; every other seat is open. Replace the picture with your
 team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face boxes) and manage people in **Settings → 👤 Profiles**.
 
+## Dec 22 (c): ownership changes at once and the latest one stays, fast refresh, "Cases today" removed
+
+**After uploading this version, reboot the app once** (Streamlit Cloud: Manage app > Reboot), so the new server code starts.
+The first opening after the update downloads everything once; after that a refresh downloads only what changed.
+
+**The latest change is the one that stays**
+- Two changes of one case shortly after each other (given away and taken back, two checklist items): the second one was compared
+  with a copy from before the first one. The owner could stay on the previous person, and the first checklist item was lost.
+  `queueSave` now compares with what this screen sent last (`LBASE`).
+- The second change waited in the page until the first was confirmed; a refresh in between lost it. Now it is kept in the browser
+  and sent at once; `web/shim.js` keeps the order per document.
+- A transfer says when it was made (`at`). One that arrives late never replaces a newer transfer (`late_guard`).
+- After a refresh, changes still on their way are shown at once and go out with the first message.
+- *Station owner* (Station & SLA): the history line is written also when the case window was redrawn while the name was typed.
+
+**Faster saving and updates**
+- The server keeps the shared data in memory (`_Mirror`), updated by every save. Answers, page openings and merges no longer read
+  MongoDB. A save is two database calls (the document, its change number); the case and its history line are saved together.
+- Change numbers of saves that finish together are fetched together, so no change waits for another one to be announced.
+- Changes made by another server process, or directly in Atlas, are still picked up (every 2 s by change number, every 10 min by
+  comparing save times).
+- Every save is answered with the document as it is now (`own`), so the page never goes back to an older copy.
+- A save no longer waits behind a quiet check; when answers are slow, quiet checks leave more room.
+
+**Faster refresh**
+- The page says which versions it kept from last time (`sync`, `have`) and gets only what is newer. Before: everything, every time.
+  Three refreshes within a minute download everything again.
+- Attendance is kept by the page as well: a log-in is one small record for the other screens (was: 100 days again for everybody).
+
+**Incident Managers & Status**: the *Cases today* column is removed. Productivity and reports are not affected.
+
+Simulation with the real server code, 25 people, 1200 cases, 60 ms per database call (`before` = Dec 22 (b)):
+
+| | before | now |
+|---|---|---|
+| transfer saved | 0.63 s | 0.12 s |
+| seen on the other screens | 0.70 s (worst 2.8 s) | 0.34 s (worst 0.7 s) |
+| refresh, server part | 2.6 s | 0.03 s |
+| read from the database in 30 s | 296 MB | under 1 MB |
+
+Tests: `tests/test_dec22c.py`, `tests/shim_dec22c.js`, `tests/live_dec22c.js`.
+
 ## Dec 22 (b): saves at the busiest hour, one clock and time zone, cases that stay, IM POC, forced refresh
 
 **After uploading this version, reboot the app once** (Streamlit Cloud: Manage app > Reboot), so the new server code starts.
@@ -182,7 +224,6 @@ team's photo in **Settings → 🎨 Theme → Login page (DIY)** (picture + face
   With many people online a save waited seconds; later messages replaced it and a refresh in between lost it. Now each browser
   has its own line, documents are locked one by one, and PET Station requests run in the background.
   Simulation, 60 ms per database call, 30 people: a save took 5.1 s (typical), now 0.12 s.
-- Every quiet check ran the server code twice (the `build` field made the answer look different each time): now once.
 - **IM POC on duty** (`config/cod`): the latest choice wins (`ts`, checked by the server). It is kept in the browser's outbox and
   sent again after a refresh. A time in the future, left by a computer with a wrong clock, no longer blocks later changes.
 - **Status changes** send only the people they are about (operation `status`), never the whole schedule.

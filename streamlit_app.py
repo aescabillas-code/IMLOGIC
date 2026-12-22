@@ -47,7 +47,12 @@ READ_CACHE_DOCS = 3000                  # results bigger than this are never cac
 PUSH_MAX_DOCS = 1500                    # a changed collection up to this size is sent along with the change signal
 PUSH_MAX_BYTES = 1_500_000              # ... and only if it is this small as JSON (big answers made slow connections drop)
 PUSH_TOTAL_BYTES = 3_000_000            # all collections sent along with one answer together
-NO_MIRROR = {"att"}                     # read by the page only with a date filter (always from the server): not sent with the page
+NO_MIRROR = {"att"}                     # read by the page only with a date filter: not part of the plain first render
+# Dec 22 (c): the server keeps the shared data in memory (see _Mirror) and the page keeps its own copy, attendance included
+MIRROR_MAX = 12000                      # documents of one collection kept in memory; a bigger one is read from MongoDB as before
+MIRROR_SPARE = 300                      # growing collections: this many more than the page shows, so a delete leaves no hole
+ATT_DAYS = 130                          # days of attendance a page holds (it looks back 100)
+AUDIT_EVERY = 600.0                     # seconds between two quiet checks of the memory copy against MongoDB
 DOWN_GRACE = 8.0                        # seconds MongoDB may be unreachable before the page is told (short hiccups stay silent)
 CHANGE_LOG_DB = 400                     # Dec 8: recent changes also kept in MongoDB (see MongoStore._log_db)
 CHANGE_LOG = 2000                       # recent changes remembered per collection: browsers get only the changed documents
@@ -217,6 +222,57 @@ def _match(d: Dict[str, Any], where: Optional[List[Any]]) -> bool:
     return True
 
 
+def _ts(d: Any) -> float:
+    v = d.get("ts") if isinstance(d, dict) else None
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else float("-inf")
+
+
+def page_copy(c: str, version: int, docs: Dict[str, Any], whole: bool = True) -> Dict[str, Any]:
+    """Dec 22 (c): what a page gets of one collection, in the shape it keeps it (see BOOT in web/shim.js)."""
+    out: Dict[str, Any] = {"version": int(version)}
+    top = BOOT_TOP.get(c)
+    if c in NO_MIRROR:
+        lim = now_ms() - ATT_DAYS * 86400000
+        out["docs"] = {i: d for i, d in docs.items() if _ts(d) >= lim}
+        out["floor"] = {"f": "ts", "v": lim}
+    elif top and (len(docs) > top or not whole):
+        out["docs"] = dict(sorted(docs.items(), key=lambda kv: _ts(kv[1]), reverse=True)[:top])
+        out["top"] = {"ob": "ts", "n": top}
+    elif len(docs) > BOOT_LIMIT:
+        out["docs"], out["partial"] = {}, True      # too big for a page: it asks the server for the lists it shows
+    else:
+        out["docs"] = dict(docs)
+    return out
+
+
+class Stale(Exception):
+    """Dec 22 (c): the document was changed by another server process since this one last saw it: read it again and redo."""
+
+
+class _Mirror:
+    """One collection in memory: `docs` (as saved, without `_updated`), `upd` (their save times). `whole`: every document of
+    the collection is here; otherwise every document newer than `floor` (plus older ones that were changed lately)."""
+
+    __slots__ = ("docs", "upd", "whole", "floor", "n")
+
+    def __init__(self, rows: List[Dict[str, Any]], whole: bool) -> None:
+        self.docs: Dict[str, Any] = {}
+        self.upd: Dict[str, Any] = {}
+        self.whole, self.n = whole, 0
+        for d in rows:
+            self.set(d["_id"], d)
+        self.floor = float("-inf") if whole or not rows else _ts(rows[-1])
+
+    def set(self, i: str, d: Optional[Dict[str, Any]]) -> None:
+        self.n += 1
+        if d is None:
+            self.docs.pop(i, None)
+            self.upd.pop(i, None)
+        else:
+            self.docs[i] = {k: v for k, v in d.items() if k not in ("_id", "_updated")}
+            self.upd[i] = d.get("_updated")
+
+
 class MemStore:
     """Process-local store (lost on restart). Used only when MongoDB cannot be reached."""
 
@@ -247,10 +303,23 @@ class MemStore:
         got = {x[0] for x in items}
         if any(n not in got for n in range(v + 1, cur + 1)) or any(x[1] is None for x in items):
             return None
-        return list(dict.fromkeys(x[1] for x in items))
+        return list(dict.fromkeys(x[1] for x in items if x[1]))
 
     def describe(self) -> str:
         return "in-memory (NOT persistent)"
+
+    def live(self) -> Dict[str, int]:
+        """The change counters without ever waiting for the database (see MongoStore.live)."""
+        return self.versions()
+
+    def names(self) -> List[str]:
+        with self.lock:
+            return [c for c in self.docs if not c.startswith("_")]
+
+    def boot_one(self, c: str) -> Dict[str, Any]:
+        """One collection the way a page keeps it: all of it, or the newest N (`top`), or since a date (`floor`)."""
+        with self.lock:
+            return page_copy(c, self.version(c), {i: {k: v for k, v in d.items() if k != "_updated"} for i, d in self.docs.get(c, {}).items()})
 
     def versions(self) -> Dict[str, int]:
         with self.lock:
@@ -399,7 +468,22 @@ class MongoStore(MemStore):
         self.changes: Dict[str, Any] = {}        # collection -> recent (version, document id) changes made through this app
         self._logread: Dict[str, int] = {}       # collection -> version for which the change log in MongoDB was last read
         self._colls: Optional[Tuple[float, List[str]]] = None
-        self._infl: Dict[str, int] = {}          # collection -> saves whose change number is not known here yet
+        # Dec 22 (c): the shared data itself in memory. Every save made through this app updates it at once, so answers, page
+        # loads and merges need no database reads; changes by another server process are read once, for everybody.
+        self._m: Dict[str, _Mirror] = {}
+        self._mbig: Dict[str, float] = {}        # collections too big for memory -> when that was found
+        self._mload: Dict[str, Any] = {}         # collection -> lock: read into memory once, not once per page
+        self._rec: Dict[str, List[Dict[str, Any]]] = {}   # saves finishing while a collection is being read
+        self._boots: Dict[str, Tuple[Any, Any]] = {}
+        self._known: Dict[str, set] = {}         # change numbers known here but not announced yet (a number before them is missing)
+        self._batch: Dict[str, Any] = {}         # collection -> saves waiting for their change number (fetched together)
+        self._bmx: Dict[str, Any] = {}           # collection -> lock: one fetch of change numbers at a time
+        self._catching: set = set()
+        self._refr = threading.Lock()
+        self._refreshing = False
+        self._tls = threading.local()
+        self._audit_at = time.monotonic()
+        self._bgpool = None
         self._first_ping()
         self._keepalive = threading.Thread(target=self._keepalive_loop, name="pet-mongo-keepalive", daemon=True)
         self._keepalive.start()
@@ -421,12 +505,16 @@ class MongoStore(MemStore):
                 self._fail(ex)
 
     def _ok(self) -> None:
-        if self.down_since is not None:
+        since = self.down_since
+        if since is not None:
             self.recovered += 1
             with self.lock:                        # data may have changed while we could not see it: re-read everything
                 self._vers_at = 0.0
                 self._reads.clear()
                 self._snap = None
+                if time.monotonic() - since > 5:   # not after every short hiccup: the memory copy is still right then
+                    self._m.clear()
+                    self._boots.clear()
         self.down_since, self.last_error = None, None
 
     def _fail(self, ex: BaseException) -> None:
@@ -487,80 +575,377 @@ class MongoStore(MemStore):
         host = self.uri.split("@")[-1].split("?")[0].rstrip("/")
         return f"MongoDB · {host} · db '{self.dbname}'"
 
+    # ---------------------------------------------------------------- change counters
+    def _bg(self, fn, *a) -> None:
+        with self.lock:
+            if self._bgpool is None:
+                from concurrent.futures import ThreadPoolExecutor
+                self._bgpool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="pet-bg")
+
+        def job():
+            try:
+                fn(*a)
+            except Exception:  # noqa: BLE001  the next round tries again
+                pass
+        self._bgpool.submit(job)
+
+    def live(self) -> Dict[str, int]:
+        """Dec 22 (c): the change counters as known now. Never waits for MongoDB: every save made through this app updates
+        them at once, and they are compared with MongoDB in the background every VERS_TTL seconds. (Before, one answer in
+        a while had to wait for that, and with it every request behind it.)"""
+        with self.lock:
+            if self._vers is not None:
+                now = time.monotonic()
+                if now - self._vers_at >= VERS_TTL and not self._refreshing:
+                    self._refreshing = True
+                    self._bg(self._refresh)
+                if now - self._audit_at > AUDIT_EVERY:
+                    self._audit_at = now
+                    self._bg(self._audit)
+                return dict(self._vers)
+        return self.versions()
+
     def versions(self) -> Dict[str, int]:
         with self.lock:
-            if self._vers is not None and time.monotonic() - self._vers_at < VERS_TTL:
-                return dict(self._vers)
-        with self.lock:
-            busy = {k for k, n in self._infl.items() if n > 0}
+            if self._vers is not None and time.monotonic() - self._vers_at < VERS_TTL + 1:
+                old = time.monotonic() - self._vers_at >= VERS_TTL
+            else:
+                old = None
+        if old is not None:
+            return self.live() if old else dict(self._vers or {})
         try:
-            fresh = self._run(lambda: {r["_id"]: int(r.get("v") or 0) for r in self.meta.find({}, {"v": 1})})   # never the change logs
+            self._refresh()
         except DbDown:
             with self.lock:                        # keep serving the last known counters: nothing on screen flickers
-                if self._vers is not None:
-                    self._vers_at = time.monotonic() - VERS_TTL + PROBE_GAP
-                    return dict(self._vers)
-            raise
+                if self._vers is None:
+                    raise
         with self.lock:
-            cur = self._vers or {}
-            for k, v in cur.items():                # a counter never goes backwards (a write may have finished meanwhile)
-                if v > fresh.get(k, 0):
-                    fresh[k] = v
-            for k in busy | {k for k, n in self._infl.items() if n > 0}:   # Dec 22 (b): a save of ours is just finishing: its own
-                if k in cur:                                             # thread announces it together with which document it was
-                    fresh[k] = cur[k]
-            self._vers, self._vers_at = fresh, time.monotonic()
-            return dict(fresh)
+            return dict(self._vers or {})
 
     def version(self, c: str) -> int:
         return int(self.versions().get(c, 0))
 
-    def _bump(self, c: str, i: Optional[str] = None) -> None:
-        from pymongo import ReturnDocument
-
-        with self.lock:
-            self._infl[c] = self._infl.get(c, 0) + 1
-        r = None
+    def _refresh(self) -> None:
+        """Compare the change counters with MongoDB. What another server process changed is read first, then announced."""
         try:
-            r = self._run(lambda: self.meta.find_one_and_update({"_id": c}, {"$inc": {"v": 1}}, upsert=True, projection={"v": 1},
-                                                                return_document=ReturnDocument.AFTER))
+            with self._refr:
+                with self.lock:
+                    if self._vers is not None and time.monotonic() - self._vers_at < VERS_TTL:
+                        return                       # somebody else just did it
+                try:
+                    fresh = self._run(lambda: {r["_id"]: int(r.get("v") or 0) for r in self.meta.find({}, {"v": 1})})   # never the change logs
+                except DbDown:
+                    with self.lock:
+                        if self._vers is not None:
+                            self._vers_at = time.monotonic() - VERS_TTL + PROBE_GAP
+                    raise
+                with self.lock:
+                    self._vers_at = time.monotonic()
+                    if self._vers is None:
+                        self._vers = fresh
+                        for k in list(self._known):
+                            self._advance(k)
+                        return
+                    behind = [(k, v) for k, v in fresh.items() if v > self._vers.get(k, 0)]
+                for k, v in behind:
+                    self._catch_up(k, v)
         finally:
             with self.lock:
-                self._infl[c] = max(0, self._infl.get(c, 1) - 1)
-                nv = int(r["v"]) if r and "v" in r else None
-                if nv is not None:
-                    self._log_change(c, nv, i)
-                if self._vers is not None and r is not None:
-                    have = self._vers.get(c, 0)
-                    if nv is None:
-                        self._vers[c] = have + 1
-                    elif not self._infl[c] or not have:
-                        self._vers[c] = max(nv, have)
-                    else:                                # other saves are still finishing: only up to the last gap-free number
-                        known = {x[0] for x in list(self.changes.get(c) or [])[-200:]}
-                        while have + 1 in known:
-                            have += 1
-                        self._vers[c] = have
-                if self._colls is not None and c not in self._colls[1]:
-                    self._colls = (self._colls[0], self._colls[1] + [c])
+                self._refreshing = False
+
+    def _advance(self, c: str) -> bool:
+        """(with self.lock) Announce every change number up to the first missing one. True: one is missing."""
+        if self._vers is None:
+            return False
+        have, known = self._vers.get(c, 0), self._known.setdefault(c, set())
+        while have + 1 in known:
+            have += 1
+        known.difference_update([n for n in known if n <= have])
+        self._vers[c] = have
+        return bool(known)
+
+    def _bmutex(self, c: str) -> Any:
+        with self.lock:
+            return self._bmx.setdefault(c, threading.Lock())
+
+    def _bump(self, c: str, i: Optional[str] = None) -> None:
+        """Count a change and announce which document it was. Dec 22 (c): saves that finish at the same moment get their
+        numbers together (one database call), so numbers never come back out of order and no change has to wait for
+        another one before the screens hear about it."""
+        with self.lock:
+            b = self._batch.get(c)
+            first = b is None
+            if b is None:
+                b = self._batch[c] = {"ids": [], "done": threading.Event(), "err": None}
+            b["ids"].append(i)
+        if not first:
+            if not b["done"].wait(60) or b["err"] is not None:
+                raise b["err"] or DbDown("no answer from MongoDB")
+            return
+        from pymongo import ReturnDocument
+        gap, nv, ids = False, 0, []
+        try:
+            with self._bmutex(c):
+                with self.lock:
+                    ids = b["ids"]
+                    self._batch.pop(c, None)               # later saves wait for the next call
+                res = self._run(lambda: self.meta.find_one_and_update({"_id": c}, {"$inc": {"v": len(ids)}}, upsert=True, projection={"v": 1},
+                                                                      return_document=ReturnDocument.AFTER))
+                with self.lock:
+                    nv = int(res["v"]) if res and "v" in res else (self._vers or {}).get(c, 0) + len(ids)
+                    known = self._known.setdefault(c, set())
+                    for n, x in enumerate(ids):
+                        self._log_change(c, nv - len(ids) + 1 + n, x)
+                        known.add(nv - len(ids) + 1 + n)
+                    gap = self._advance(c)
+                    if self._colls is not None and c not in self._colls[1]:
+                        self._colls = (self._colls[0], self._colls[1] + [c])
+                    for k in [k for k in self._reads if k[1] == c]:
+                        self._reads.pop(k, None)
+                    self._snap = None
+        except BaseException as ex:
+            with self.lock:
+                if self._batch.get(c) is b:
+                    self._batch.pop(c, None)
+            b["err"] = ex if isinstance(ex, Exception) else DbDown("stopped")
+            raise
+        finally:
+            b["done"].set()
+        self._log_db(c, nv, ids)
+        if gap:                                            # a change of another server process came in between: read it now
+            self._bg(self._catch_up, c, nv)
+
+    def _catch_up(self, c: str, v: int) -> None:
+        """Changes up to number v that were not made here: find out which documents, read them once, then announce them."""
+        with self.lock:
+            if c in self._catching:
+                return                                     # being done; whatever is missing after it is found by the next round
+            self._catching.add(c)
+        try:
+            with self._bmutex(c):                          # our own saves with a number up to v are known after this
+                pass
+            with self.lock:
+                self._advance(c)
+                have = (self._vers or {}).get(c, 0)
+                known = self._known.get(c) or set()
+                miss = [n for n in range(have + 1, v + 1) if n not in known] if v - have <= CHANGE_LOG else None
+            if miss is not None and not miss:
+                return
+            got: Dict[int, str] = {}
+            if miss is not None and v - have <= CHANGE_LOG_DB:
+                got = {n: i for n, i in self._db_log(c) if i}
+            if miss is not None and all(n in got for n in miss):
+                self._reread(c, list(dict.fromkeys(got[n] for n in miss)))
+            else:
+                ids = self._resync(c)                      # not in the log: compare the whole collection, once for everybody
+                if miss is not None and ids is not None and len(ids) <= 500:
+                    got = {n: "" for n in miss}
+                    with self.lock:
+                        for x in ids:
+                            self._log_change(c, miss[-1], x)
+                else:
+                    got = {}                               # unknown: the pages get the collection again
+            with self.lock:
+                if miss is None:
+                    self._known.pop(c, None)
+                    if self._vers is not None:
+                        self._vers[c] = max(v, self._vers.get(c, 0))
+                else:
+                    for n in miss:
+                        if n in got:
+                            self._log_change(c, n, got[n])
+                        self._known.setdefault(c, set()).add(n)
+                    self._advance(c)
                 for k in [k for k in self._reads if k[1] == c]:
                     self._reads.pop(k, None)
                 self._snap = None
-        if nv is not None:
-            self._log_db(c, nv, i)
+        finally:
+            with self.lock:
+                self._catching.discard(c)
+
+    # ---------------------------------------------------------------- the shared data in memory
+    def _apply(self, c: str, i: str, d: Optional[Dict[str, Any]]) -> None:
+        """A document as saved just now (None: deleted)."""
+        with self.lock:
+            for rec in self._rec.get(c) or []:
+                rec[i] = d
+            m = self._m.get(c)
+            if m is None:
+                return
+            m.set(i, d)
+            top = BOOT_TOP.get(c)
+            if top and len(m.docs) > top + 5 * MIRROR_SPARE:         # growing collections: only the newest stay in memory
+                rows = sorted(m.docs, key=lambda k: _ts(m.docs[k]), reverse=True)
+                m.floor = max(m.floor, _ts(m.docs[rows[top + MIRROR_SPARE]]))
+                m.whole = False
+                for k in rows[top + MIRROR_SPARE:]:
+                    m.docs.pop(k, None)
+                    m.upd.pop(k, None)
+
+    def _recording(self, c: str) -> Dict[str, Any]:
+        with self.lock:
+            rec: Dict[str, Any] = {}
+            self._rec.setdefault(c, []).append(rec)
+            return rec
+
+    def _stop(self, c: str, rec: Dict[str, Any]) -> None:
+        self._rec[c] = [x for x in self._rec.get(c) or [] if x is not rec]
+
+    def _read_all(self, c: str) -> Tuple[List[Dict[str, Any]], bool]:
+        top = BOOT_TOP.get(c)
+        if top:
+            lim = top + MIRROR_SPARE
+            if (c, "ts") not in self._indexed:
+                from pymongo import DESCENDING
+                self.db[c].create_index([("ts", DESCENDING)])
+                self._indexed.add((c, "ts"))
+            rows = [json_safe(d) for d in self.db[c].find({}).sort("ts", -1).limit(lim)]
+            return rows, len(rows) < lim
+        return [json_safe(d) for d in self.db[c].find({}).limit(MIRROR_MAX + 1)], True
+
+    def _mirror(self, c: str) -> Optional[_Mirror]:
+        """The collection in memory, read once when it is first needed. None: too big, ask MongoDB."""
+        m = self._m.get(c)
+        if m is not None:
+            return m
+        if self._mbig.get(c, 0) > time.monotonic():
+            return None
+        with self.lock:
+            lk = self._mload.setdefault(c, threading.Lock())
+        with lk:
+            m = self._m.get(c)
+            if m is not None or self._mbig.get(c, 0) > time.monotonic():
+                return m
+            self.versions()                                  # counters first: a newer document only causes one extra update
+            rec = self._recording(c)
+            try:
+                rows, whole = self._run(lambda: self._read_all(c))
+                with self.lock:
+                    if len(rows) > MIRROR_MAX:
+                        self._mbig[c] = time.monotonic() + 600
+                        return None
+                    m = _Mirror(rows, whole)
+                    for i, d in rec.items():
+                        m.set(i, d)
+                    self._m[c] = m
+                    return m
+            finally:
+                with self.lock:
+                    self._stop(c, rec)
+
+    def _reread(self, c: str, ids: List[str]) -> None:
+        if c not in self._m or not ids:
+            return
+        rec = self._recording(c)
+        try:
+            want = set(ids)
+            rows = {d["_id"]: json_safe(d) for d in self._run(lambda: list(self.db[c].find({"_id": {"$in": ids}}))) if d["_id"] in want}
+            with self.lock:
+                done = set(rec)
+                self._stop(c, rec)
+                for i in ids:
+                    if i not in done:                        # saved here in the meantime: ours is the newer one
+                        self._apply(c, i, rows.get(i))
+        finally:
+            with self.lock:
+                self._stop(c, rec)
+
+    def _resync(self, c: str) -> Optional[List[str]]:
+        """Read the collection again and return the ids that are different from the copy in memory (None: no copy)."""
+        if c not in self._m:
+            return None
+        rec = self._recording(c)
+        try:
+            rows, whole = self._run(lambda: self._read_all(c))
+            with self.lock:
+                old = self._m.get(c)
+                if old is None or len(rows) > MIRROR_MAX:
+                    self._m.pop(c, None)
+                    return None
+                new = _Mirror(rows, whole)
+                diff = [i for i, d in new.docs.items() if i not in old.docs or old.upd.get(i) != new.upd.get(i) or (new.upd.get(i) is None and old.docs[i] != d)]
+                diff += [i for i, d in old.docs.items() if i not in new.docs and (whole or _ts(d) > new.floor)]
+                for i, d in rec.items():
+                    new.set(i, d)
+                new.n += old.n + 1
+                self._m[c] = new
+                return [i for i in diff if i not in rec]
+        finally:
+            with self.lock:
+                self._stop(c, rec)
+
+    def _audit(self) -> None:
+        """Every few minutes the memory copy is compared with MongoDB (ids and save times only). A difference (a document edited
+        directly in Atlas, a save whose confirmation got lost) is read again and announced to every page."""
+        for c in list(self._m):
+            m = self._m.get(c)
+            if m is None:
+                continue
+            rec = self._recording(c)
+            try:
+                top = BOOT_TOP.get(c)
+
+                def read(c=c, top=top):
+                    cur = self.db[c].find({}, {"_updated": 1, "ts": 1}) if top else self.db[c].find({}, {"_updated": 1})
+                    return list(cur.sort("ts", -1).limit(top) if top else cur)
+                got = {d["_id"]: d for d in self._run(read)}
+                low = min((_ts(d) for d in got.values()), default=float("-inf")) if top else None
+                with self.lock:
+                    bad = [i for i, d in got.items() if i not in rec and (i not in m.docs or m.upd.get(i) != d.get("_updated"))]
+                    if low is None:
+                        bad += [i for i in m.docs if i not in got and i not in rec]
+                    else:
+                        bad += [i for i, d in m.docs.items() if i not in got and i not in rec and (_ts(d) > low or len(got) < top)]
+            finally:
+                with self.lock:
+                    self._stop(c, rec)
+            if bad and self._m.get(c) is m:
+                before = {i: m.docs.get(i) for i in bad}
+                self._reread(c, bad)
+                for i in bad[:200]:
+                    if m.docs.get(i) != before[i]:
+                        self._bump(c, i)
+
+    def warm(self) -> None:
+        """Read everything into memory at start, in the background: the first page does not have to wait for it."""
+        def job():
+            names = self.names()
+            for n in names:
+                self._bg(self._mirror, n)
+        threading.Thread(target=lambda: self._quiet(job), name="pet-warm", daemon=True).start()
+
+    @staticmethod
+    def _quiet(fn) -> None:
+        try:
+            fn()
+        except Exception:  # noqa: BLE001  the first page reads it then
+            pass
+
+    def _db_log(self, c: str) -> List[Tuple[int, Optional[str]]]:
+        r = self._run(lambda: self.meta.find_one({"_id": c}, {"v": 1, "log": {"$slice": -CHANGE_LOG_DB}}))
+        log, got = r.get("log") if isinstance(r, dict) else None, []
+        for e in log if isinstance(log, list) else []:
+            if isinstance(e, (list, tuple)) and len(e) == 2:
+                try:
+                    got.append((int(e[0]), str(e[1]) if e[1] else None))
+                except (TypeError, ValueError):
+                    pass
+        return got
 
     # Dec 8: the change log is also kept in MongoDB, next to each change counter (`_meta.<collection>.log`, the last
     # CHANGE_LOG_DB [version, document id] pairs). After a server restart, or for a change saved by another server process,
     # the open pages still get only the changed documents instead of the whole collection again (a whole collection
     # replaced the data under the screen and redrew it). Best effort: the save never waits for it and never fails by it.
-    def _log_db(self, c: str, v: int, i: Optional[str]) -> None:
+    def _log_db(self, c: str, v: int, i: Any) -> None:
         try:
             from pymongo import WriteConcern
             coll = self.meta.with_options(write_concern=WriteConcern(w=0))
         except Exception:  # noqa: BLE001
             coll = self.meta
+        ids = list(i) if isinstance(i, list) else [i]
+        rows = [[int(v) - len(ids) + 1 + n, str(x or "")] for n, x in enumerate(ids)]
         try:
-            coll.update_one({"_id": c}, {"$push": {"log": {"$each": [[int(v), str(i or "")]], "$slice": -CHANGE_LOG_DB}}})
+            coll.update_one({"_id": c}, {"$push": {"log": {"$each": rows, "$slice": -CHANGE_LOG_DB}}})
         except Exception:  # noqa: BLE001
             pass
 
@@ -573,26 +958,16 @@ class MongoStore(MemStore):
                 return None
             self._logread[c] = cur
         try:
-            r = self._run(lambda: self.meta.find_one({"_id": c}, {"v": 1, "log": {"$slice": -CHANGE_LOG_DB}}))
+            got = self._db_log(c)
         except Exception:  # noqa: BLE001
             return None
-        log = r.get("log") if isinstance(r, dict) else None
-        if not isinstance(log, list) or not log:
+        if not got:
             return None
-        got = []
-        for e in log:
-            if isinstance(e, (list, tuple)) and len(e) == 2:
-                try:
-                    got.append((int(e[0]), str(e[1]) if e[1] else None))
-                except (TypeError, ValueError):
-                    pass
         with self.lock:
-            have = {x[0]: x for x in (self.changes.get(c) or [])}
-            for x in got:
-                have.setdefault(x[0], x)
-            dq = self.changes[c] = collections.deque(maxlen=CHANGE_LOG)
-            for k in sorted(have):
-                dq.append(have[k])
+            old = list(self.changes.get(c) or [])
+            have = {x[0] for x in old}
+            old += [x for x in got if x[0] not in have]
+            self.changes[c] = collections.deque(sorted(old, key=lambda x: x[0]), maxlen=CHANGE_LOG)
         return MemStore.changed_since(self, c, v, cur)
 
     def _cached(self, key, load):
@@ -622,33 +997,106 @@ class MongoStore(MemStore):
         return val
 
     def get(self, c, i):
+        m = self._mirror(c)
+        if m is not None:
+            with self.lock:
+                d, u = m.docs.get(i), m.upd.get(i)
+            if d is not None:
+                return dict(d, _updated=u) if u is not None else dict(d)
+            if m.whole:
+                return None
+
         def load():
             d = self.db[c].find_one({"_id": i})
             return {k: v for k, v in d.items() if k != "_id"} if d else None
         d = self._cached(("get", c, i), load)
         return dict(d) if d is not None else None
 
-    def put(self, c, i, doc):
-        self._run(lambda: self.db[c].replace_one({"_id": i}, dict(doc, _updated=now_ms()), upsert=True))
-        self._bump(c, i)
-
+    # Dec 22 (c): a save that merges starts from the copy in memory and tells MongoDB which copy that was (its `_updated`).
+    # If another server process saved the document in between, MongoDB does not apply it, and the save is redone from a
+    # fresh read (Stale, see execute). Normally that is one database call instead of three.
     def get_fresh(self, c, i, fields=None):
-        proj = {f: 1 for f in fields} if fields else None
-        d = self._run(lambda: self.db[c].find_one({"_id": i}, proj))
+        self._tls.tag = None
+        if not getattr(self._tls, "fresh", False):
+            m = self._mirror(c)
+            if m is not None:
+                with self.lock:
+                    d, u = m.docs.get(i), m.upd.get(i)
+                if d is not None and u is not None:
+                    self._tls.tag = (c, i, u)
+                    return dict(d, _updated=u)
+        d = self._run(lambda: self.db[c].find_one({"_id": i}))
+        if d:
+            d = json_safe(d)
+            self._apply(c, i, d)                             # (the caller holds the lock of this document)
+            if d.get("_updated") is not None:
+                self._tls.tag = (c, i, d["_updated"])
         return {k: v for k, v in d.items() if k != "_id"} if d else None
 
+    def _q(self, c: str, i: str) -> Dict[str, Any]:
+        t, self._tls.tag = getattr(self._tls, "tag", None), None
+        return {"_id": i, "_updated": t[2]} if t and t[0] == c and t[1] == i else {"_id": i}
+
+    def put(self, c, i, doc):
+        with _doc_lock(c, i):
+            q, body = self._q(c, i), dict(doc, _updated=now_ms())
+            r = self._run(lambda: self.db[c].replace_one(q, body, upsert=len(q) == 1))
+            if len(q) > 1 and getattr(r, "matched_count", 1) == 0:
+                raise Stale()
+            self._apply(c, i, dict(body, _id=i))
+        self._bump(c, i)
+
     def patch(self, c, i, fields):
-        r = self._run(lambda: self.db[c].update_one({"_id": i}, {"$set": dict(fields, _updated=now_ms())}))
-        if r.matched_count == 0:
-            return False
+        from pymongo import ReturnDocument
+        with _doc_lock(c, i):
+            q = self._q(c, i)
+            d = self._run(lambda: self.db[c].find_one_and_update(q, {"$set": dict(fields, _updated=now_ms())},
+                                                                 return_document=ReturnDocument.AFTER))
+            if d is None:
+                if len(q) > 1:
+                    raise Stale()
+                return False
+            self._apply(c, i, json_safe(d))
         self._bump(c, i)
         return True
 
     def delete(self, c, i):
-        if self._run(lambda: self.db[c].delete_one({"_id": i})).deleted_count:
+        with _doc_lock(c, i):
+            self._q(c, i)
+            n = self._run(lambda: self.db[c].delete_one({"_id": i})).deleted_count
+            self._apply(c, i, None)
+        if n:
             self._bump(c, i)
 
+    def _mlist(self, c, order_by, desc, limit, where) -> Optional[List[Tuple[str, Dict[str, Any]]]]:
+        """The same list from memory, or None when memory does not hold all of it."""
+        m = self._mirror(c)
+        if m is None:
+            return None
+        with self.lock:
+            rows = list(m.docs.items())
+            whole, floor = m.whole, m.floor
+        if not whole:
+            lo = max([float(v) for f, op, v in where or [] if f == "ts" and op in (">=", ">", "==") and isinstance(v, (int, float))], default=None)
+            if lo is None or lo <= floor:
+                if where or order_by != "ts" or not desc or not limit:
+                    return None
+                rows = [r for r in rows if _ts(r[1]) > floor]
+                if len(rows) < limit:
+                    return None
+        if where:
+            rows = [r for r in rows if _match(r[1], where)]
+        if order_by:
+            def key(r):                                      # the order MongoDB uses: nothing, numbers, text, the rest
+                v = r[1].get(order_by)
+                return (0, 0) if v is None else (1, v) if isinstance(v, (int, float)) and not isinstance(v, bool) else (2, v) if isinstance(v, str) else (3, str(v))
+            rows.sort(key=key, reverse=bool(desc))
+        return rows[:limit] if limit else rows
+
     def list(self, c, order_by, desc, limit, where=None):
+        rows = self._mlist(c, order_by, desc, limit, where)
+        if rows is not None:
+            return rows
         from pymongo import ASCENDING, DESCENDING
         q: Dict[str, Any] = {}
         for f, op, v in where or []:
@@ -691,7 +1139,55 @@ class MongoStore(MemStore):
         return self._run(lambda: {c: self.db[c].estimated_document_count() for c in self.db.list_collection_names()
                                   if not c.startswith("_")})
 
+    def names(self) -> List[str]:
+        """The app's collections: those with a change counter (every save has one) and those found in the database."""
+        with self.lock:
+            now = time.monotonic()
+            colls = list(self._colls[1]) if self._colls is not None else None
+            if colls is not None and now - self._colls[0] >= 60:
+                self._colls = (now, colls)                  # looked up again in the background
+                self._bg(self._names, True)
+        out = colls if colls is not None else self._names()
+        return [n for n in dict.fromkeys(out + list(self.live())) if not n.startswith("_")]
+
+    def boot_one(self, c: str) -> Dict[str, Any]:
+        """One collection the way a page keeps it, from memory (made once per change, whoever asks)."""
+        v = int(self.live().get(c, 0))
+        m = self._mirror(c)
+        if m is None:
+            return {"version": v, "docs": {}, "partial": True}
+        with self.lock:
+            key = (v, m.n, now_ms() // 3600000 if c in NO_MIRROR else 0)
+            hit = self._boots.get(c)
+            if hit is not None and hit[0] == key and hit[2] is m:
+                return hit[1]
+            docs = dict(m.docs) if m.whole else {i: d for i, d in m.docs.items() if _ts(d) > m.floor}
+            if BOOT_TOP.get(c) and not m.whole and len(docs) < BOOT_TOP[c]:
+                self._m.pop(c, None)                        # many were deleted: read the newest N again
+                docs = None
+        if docs is None:
+            return self.boot_one(c)
+        out = page_copy(c, v, docs, m.whole)
+        with self.lock:
+            self._boots[c] = (key, out, m)
+        return out
+
+    def load(self, names: List[str]) -> None:
+        """Read what is not in memory yet, several collections at the same time."""
+        todo = [n for n in names if n not in self._m and self._mbig.get(n, 0) <= time.monotonic()]
+        if len(todo) < 2:
+            for n in todo:
+                self._mirror(n)
+            return
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(8, len(todo))) as ex:
+            list(ex.map(self._mirror, todo))
+
     def snapshot_one(self, c: str) -> Dict[str, Any]:
+        if c not in NO_MIRROR:
+            one = self.boot_one(c)
+            if not one.get("partial"):
+                return one
         v = self.version(c)
 
         def load():
@@ -700,10 +1196,10 @@ class MongoStore(MemStore):
         docs = self._cached(("snap", c), load)
         return {"version": v, "docs": dict(docs)}
 
-    def _names(self) -> List[str]:
+    def _names(self, again: bool = False) -> List[str]:
         """The database's collections, re-read at most once a minute (a write through this app adds a new one at once)."""
         with self.lock:
-            if self._colls is not None and time.monotonic() - self._colls[0] < 60:
+            if not again and self._colls is not None and time.monotonic() - self._colls[0] < 60:
                 return list(self._colls[1])
         names = self._run(lambda: self.db.list_collection_names())
         with self.lock:
@@ -716,31 +1212,16 @@ class MongoStore(MemStore):
         with self.lock:
             if self._snap is not None and self._snap[0] == key:
                 return self._snap[1]                # nothing changed since the last page load: no database round trips
-        # Faster opening (Nov 18): each collection is cached by its own change counter, so only the collections that
-        # changed are read again (in parallel), not all of them.
-        names = [n for n in self._names() if not n.startswith("_") and n not in NO_MIRROR]
-
-        def one(name):
-            top = BOOT_TOP.get(name)
-
-            def load():
-                cur = self.db[name].find({}).sort("ts", -1).limit(top) if top else self.db[name].find({}).limit(BOOT_LIMIT)
-                return {d["_id"]: {k: v for k, v in d.items() if k not in ("_id", "_updated")} for d in cur}
-            docs = self._cached(("boot", name), load)
-            o = {"version": int(vers.get(name, 0)), "docs": dict(docs)}
-            if top and len(docs) >= top:
-                o["top"] = {"ob": "ts", "n": top}   # the newest N only: good for "newest first" views
-            elif len(docs) >= BOOT_LIMIT:
-                o["partial"] = True                 # too big to mirror: the browser asks the server for this one
-            return name, o
-        # Dec 6 (g): faster opening. Collections that changed since the last page load are read at the same time (a few
-        # threads), not one after another: one database round trip instead of one per collection.
-        stale = [n for n in names if (self._reads.get(("boot", n)) or (None,))[0] != int(vers.get(n, 0))]
-        if len(stale) > 1:
-            from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(max_workers=min(6, len(stale))) as ex:
-                list(ex.map(one, stale))           # fills the cache; the loop below then reads from memory
-        out = dict(one(n) for n in names)
+        names = [n for n in self.names() if n not in NO_MIRROR]
+        self.load(names)                            # all from memory; what is missing there is read at the same time
+        out = {}
+        for n in names:
+            one = self.boot_one(n)
+            if one.get("partial"):                  # too big to keep: a first part, and the browser asks the server for lists
+                def load(n=n):
+                    return {d["_id"]: {k: v for k, v in d.items() if k not in ("_id", "_updated")} for d in self.db[n].find({}).limit(BOOT_LIMIT)}
+                one = dict(one, docs=dict(self._cached(("boot", n), load)))
+            out[n] = one
         with self.lock:
             if tuple(sorted((self._vers or {}).items())) == key:
                 self._snap = (key, out)
@@ -755,7 +1236,9 @@ def make_store() -> Tuple[MemStore, Optional[str]]:
     if problem:
         return MemStore(), problem + " Data will NOT be saved."
     try:
-        return MongoStore(uri, dbname), None
+        store = MongoStore(uri, dbname)
+        store.warm()
+        return store, None
     except Exception as ex:  # noqa: BLE001
         msg = f"{ex.__class__.__name__}: {str(ex)}"
         for secret in {os.environ.get("MONGODB_PASSWORD", ""), os.environ.get("MONGO_PASSWORD", "")} - {""}:
@@ -1041,6 +1524,23 @@ OWN_FIELDS = ("owner", "qho", "credit", "credits", "ownh", "xfer", "eos", "bal",
 def _man_at(d: Any) -> float:
     c = d.get("credit") if isinstance(d, dict) else None
     return _num(c.get("manAt")) if isinstance(c, dict) else 0.0
+
+
+def late_guard(store: Any, c: str, i: str, fields: Dict[str, Any], made: Any) -> Optional[str]:
+    """Dec 22 (c): a transfer that arrives late (more than 5 seconds after `made`, the server time it was made: the connection
+    was down, or the page was refreshed before it was sent) is left out when the case was transferred again since. Returns the
+    owner kept, or None."""
+    x, late = fields.get("xfer"), _num(made) > 0 and now_ms() - _num(made) > 5000
+    if not late or c != "cases" or "owner" not in fields or not isinstance(x, dict):
+        return None
+    cur = store.get_fresh(c, i, ["owner", "xfer", "closed"]) if hasattr(store, "get_fresh") else store.get(c, i)
+    y = cur.get("xfer") if isinstance(cur, dict) else None
+    newer = isinstance(y, dict) and _num(x.get("at")) < _num(y.get("at")) <= now_ms() + FUTURE_MS
+    if not newer and not (isinstance(cur, dict) and cur.get("closed") and "closed" not in fields):
+        return None
+    for f in OWN_FIELDS:
+        fields.pop(f, None)
+    return str(cur.get("owner") or "")
 
 
 def own_guard(store: Any, c: str, i: str, fields: Dict[str, Any], own: Any) -> Optional[str]:
@@ -1359,6 +1859,21 @@ def _put_merged(store: Any, c: str, i: str, body: Dict[str, Any]) -> Dict[str, A
 
 
 def execute(store: MemStore, op: str, a: Dict[str, Any]) -> Any:
+    """Run one request from the browser. A save that finds a newer copy in MongoDB is done again on top of that copy."""
+    tls = getattr(store, "_tls", None)
+    try:
+        for _ in range(4):
+            try:
+                return _execute(store, op, a)
+            except Stale:
+                tls.fresh = True
+        raise ApiError("unavailable", "The document keeps changing")
+    finally:
+        if tls is not None:
+            tls.fresh, tls.tag = False, None
+
+
+def _execute(store: MemStore, op: str, a: Dict[str, Any]) -> Any:
     """Run one request from the browser. Same semantics as the original REST API."""
     a = a or {}
     if op == "versions":
@@ -1402,6 +1917,8 @@ def execute(store: MemStore, op: str, a: Dict[str, Any]) -> Any:
         body = _body(data)
         with _doc_lock(c, i):
             kept = own_guard(store, c, i, body, own)
+            if kept is None:
+                kept = late_guard(store, c, i, body, a.get("at"))
             if not merged_patch(store, c, i, body, base):
                 raise ApiError("not_found", "Document not found")
         out = {"id": i, "version": store.version(c)}
@@ -1471,6 +1988,8 @@ class Bridge:
         self.cl: Dict[str, Any] = {}                     # cid -> lock: one message of the same browser at a time
         self.slow: Dict[str, set] = {}                   # cid -> request ids still being answered in the background
         self._pool = None
+        self._wpool = None
+        self.wrote: Dict[str, Dict[str, Any]] = {}       # cid -> {request id: (collection, document)}: what its saves were about
         self._sizes: Dict[Tuple[str, int], int] = {}     # (collection, version) -> JSON size of the whole collection
 
     def _size(self, c: str, one: Dict[str, Any]) -> int:
@@ -1510,7 +2029,7 @@ class Bridge:
             now = time.time()
             self.seen[cid] = now
             for old in [k for k, t in self.seen.items() if now - t > 900]:      # forget browsers that went away
-                for t in (self.seen, self.done, self.have, self.acked, self.cl, self.slow):
+                for t in (self.seen, self.done, self.have, self.acked, self.cl, self.slow, self.wrote):
                     t.pop(old, None)
             have = msg.get("have")
             if isinstance(have, dict):
@@ -1521,7 +2040,9 @@ class Bridge:
                 bucket = self.done.setdefault(cid, {})
                 done = self.acked.setdefault(cid, {})
                 slow = self.slow.setdefault(cid, set())
+                wrote = self.wrote.setdefault(cid, {})
                 for rid in msg.get("ack") or []:
+                    wrote.pop(str(rid), None)
                     if bucket.pop(str(rid), None) is not None:
                         done[str(rid)] = now
                 if len(done) > 3000:
@@ -1532,6 +2053,14 @@ class Bridge:
                         bucket.pop(k, None)
                 todo = [r for r in (msg.get("reqs") or []) if isinstance(r, dict) and str(r.get("id")) not in bucket
                         and str(r.get("id")) not in done and str(r.get("id")) not in slow]
+                for r in todo:
+                    k = self._doc_of(r)
+                    if k is not None:
+                        wrote[str(r.get("id"))] = k
+                if len(wrote) > 400:
+                    for k in list(wrote)[:len(wrote) - 300]:
+                        wrote.pop(k, None)
+            todo = self._side_by_side(todo, bucket)
             waits = []
             for r in todo:
                 rid = str(r.get("id"))
@@ -1550,6 +2079,49 @@ class Bridge:
                 except Exception:  # noqa: BLE001  still working: the answer follows with one of the next replies
                     pass
 
+    @staticmethod
+    def _doc_of(r: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        """The document a save is about, None for anything else."""
+        op, a = r.get("op"), r.get("a")
+        if op == "status":
+            return "config", "staff"
+        if op in ("put", "patch", "delete") and isinstance(a, dict) and isinstance(a.get("c"), str) and isinstance(a.get("id"), str):
+            return a["c"], a["id"]
+        return None
+
+    def _side_by_side(self, todo: List[Dict[str, Any]], bucket: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Dec 22 (c): a message with saves of different documents (a transfer is the case and its history line; a bulk upload
+        is many) saves them at the same time; saves of the same document keep their order. Returns what is still to do."""
+        if getattr(self.store, "kind", "") != "mongodb" or len(todo) < 2:
+            return todo
+        groups: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        for r in todo:
+            k = self._doc_of(r)
+            if k is None:
+                return todo                        # reads in between: one after another, as before
+            groups.setdefault(k, []).append(r)
+        if len(groups) < 2:
+            return todo
+        with self.lock:
+            if self._wpool is None:
+                from concurrent.futures import ThreadPoolExecutor
+                self._wpool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="pet-save")
+
+        def job(rs):
+            for r in rs:
+                rid = str(r.get("id"))
+                if rid in bucket:
+                    continue
+                res = self._one(r)
+                with self.lock:
+                    bucket[rid] = res
+        rest = list(groups.values())
+        fs = [self._wpool.submit(job, g) for g in rest[1:]]
+        job(rest[0])
+        for f in fs:
+            f.result()
+        return []
+
     def _later(self, cid: str, rid: str, r: Dict[str, Any], bucket: Dict[str, Any], slow: set) -> Any:
         """The PET Station database (another app's) can be slow: it is asked in the background and never holds up a save."""
         with self.lock:
@@ -1565,10 +2137,11 @@ class Bridge:
                 slow.discard(rid)
         return self._pool.submit(job)
 
-    def reply(self, msg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    def reply(self, msg: Optional[Dict[str, Any]], lazy: bool = False) -> Dict[str, Any]:
         vers: Optional[Dict[str, int]]
         try:
-            vers = self.store.versions()
+            live = getattr(self.store, "live", None)
+            vers = live() if callable(live) else self.store.versions()
         except Exception as ex:  # noqa: BLE001  None: the browser keeps the counters it has (no refresh storm)
             vers = None
             self.err = f"{ex.__class__.__name__}: {str(ex)[:200]}"
@@ -1579,6 +2152,8 @@ class Bridge:
         base = {"now": now_ms(), "ok": self.err is None and not down, "err": self.err, "store": self.store.kind,
                 "vers": vers, "down": down}
         if not msg:
+            if lazy:                               # Dec 22 (c): the page says what it holds (its copy of the last visit) and gets
+                return {**base, "synced": False, "res": {}, "lazy": 1}       # only what is newer, see "sync" below
             boot = None
             try:
                 boot = self.store.snapshot()
@@ -1589,7 +2164,15 @@ class Bridge:
         with self.lock:
             res = dict(self.done.get(cid, {}))
             have = dict(self.have.get(cid) or {})
+            wrote = {k: v for k, v in (self.wrote.get(cid) or {}).items() if k in res}
         out = {**base, "synced": True, "res": res, "re": "%s:%s" % (cid, msg.get("tick"))}
+        new = bool(msg.get("sv"))                  # a page of this version: it also keeps attendance
+        if msg.get("sync"):
+            try:
+                return self._sync(out, have, vers)
+            except Exception as ex:  # noqa: BLE001  the page asks again with its next message
+                self.err = f"{ex.__class__.__name__}: {str(ex)[:200]}"
+                return out
         # Speed: a collection that changed since the browser last read it is sent right here, so the browser does not
         # have to ask for it (one round trip less before another person's change shows up on screen).
         # Faster still: when the server knows exactly which documents changed since the browser's copy, only those are
@@ -1598,7 +2181,7 @@ class Bridge:
         delta: Dict[str, Any] = {}
         total = 0
         for c, v in (vers or {}).items():
-            if c in have and int(have[c]) != int(v) and not str(c).startswith("_") and c not in NO_MIRROR:
+            if c in have and int(have[c]) != int(v) and not str(c).startswith("_") and (new or c not in NO_MIRROR):
                 hv, cv = int(have[c]), int(v)
                 ids = None
                 if 0 < hv < cv and hasattr(self.store, "changed_since"):
@@ -1617,7 +2200,7 @@ class Bridge:
                     except Exception:  # noqa: BLE001  fall back to the whole collection
                         pass
                 try:
-                    one = self.store.snapshot_one(c)
+                    one = self.store.boot_one(c) if new and c in NO_MIRROR else self.store.snapshot_one(c)
                 except Exception:  # noqa: BLE001  the browser then asks for it the normal way
                     continue
                 if len(one["docs"]) <= PUSH_MAX_DOCS:
@@ -1629,6 +2212,53 @@ class Bridge:
             out["fresh"] = fresh
         if delta:
             out["delta"] = delta
+        if new and wrote:                          # Dec 22 (c): every save is answered with the document as it is now, so the
+            own: Dict[str, Any] = {}               # page that saved never goes back to an older copy while the news travels
+            for c, i in set(wrote.values()):
+                if c not in have or c in fresh or i in (delta.get(c) or {"docs": {}})["docs"]:
+                    continue
+                try:
+                    d = self.store.get(c, i)
+                except Exception:  # noqa: BLE001
+                    continue
+                own.setdefault(c, {})[i] = {k: x for k, x in d.items() if k != "_updated"} if d is not None else None
+            if own:
+                out["own"] = own
+        return out
+
+    def _sync(self, out: Dict[str, Any], have: Dict[str, int], vers: Optional[Dict[str, int]]) -> Dict[str, Any]:
+        """Dec 22 (c): a page that just opened. For every collection: nothing if its copy is current, the documents changed
+        since, or the whole collection. (Before, every refresh downloaded everything again, whatever the page had.)"""
+        names = self.store.names()
+        load = getattr(self.store, "load", None)
+        if callable(load):
+            load(names)
+        boot: Dict[str, Any] = {}
+        delta: Dict[str, Any] = {}
+        for c in names:
+            cv, hv = int((vers or {}).get(c, 0)), int(have.get(c, 0))
+            if hv and hv == cv:
+                delta[c] = {"from": hv, "version": cv, "docs": {}}
+                continue
+            one = self.store.boot_one(c)
+            ids = None
+            if 0 < hv < cv and not one.get("partial"):
+                try:
+                    ids = self.store.changed_since(c, hv, cv)
+                except Exception:  # noqa: BLE001
+                    ids = None
+            if ids is not None and len(ids) <= max(50, len(one["docs"]) // 2):
+                docs = {}
+                for i in ids:
+                    d = one["docs"].get(i)
+                    if d is None:
+                        d = self.store.get(c, i)
+                        d = {k: x for k, x in d.items() if k != "_updated"} if d is not None else None
+                    docs[i] = d
+                delta[c] = {"from": hv, "version": cv, "docs": docs}
+            else:
+                boot[c] = dict(one, version=cv)
+        out.update(sync=1, boot=boot, delta=delta)
         return out
 
 
@@ -1661,7 +2291,7 @@ def slim(msg: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     requests themselves (which can carry pictures and whole documents) are already handled and are not kept in memory."""
     if not isinstance(msg, dict):
         return msg
-    return {k: v for k, v in msg.items() if k in ("cid", "tick", "have", "ack")}
+    return {k: v for k, v in msg.items() if k in ("cid", "tick", "have", "ack", "sync", "sv")}
 
 
 def absorb(bridge: Bridge, prev: Optional[Dict[str, Any]], value: Optional[Dict[str, Any]],
@@ -1785,7 +2415,7 @@ def main() -> None:
 
     @st.cache_resource(show_spinner=False)             # no spinner above the app: it would move the app and reload it (white screen)
     def boot():
-        # server code of Dec 22 (b): changing this line makes Streamlit start the new storage code after an update
+        # server code of Dec 22 (c): changing this line makes Streamlit start the new storage code after an update
         store, err = make_store()
         return store, Bridge(store), err
 
@@ -1903,7 +2533,7 @@ def _bridge_run(st, component, bridge: "Bridge") -> None:
     # Steady page (Nov 17): whatever goes wrong on the server, the app's frame is always drawn (an error here would replace
     # the frame with an error box, and the browser would reload the app when it comes back).
     try:
-        reply = bridge.reply(prev)
+        reply = bridge.reply(prev, lazy=True)
     except Exception as ex:  # noqa: BLE001
         reply = {"now": now_ms(), "ok": False, "err": f"{ex.__class__.__name__}", "store": getattr(bridge.store, "kind", "?"),
                  "vers": None, "down": True, "synced": prev is not None, "res": {}}
