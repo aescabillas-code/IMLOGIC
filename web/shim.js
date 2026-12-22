@@ -32,10 +32,13 @@
 })();
 /* END STORAGE FALLBACK */
 (function () {
+  /* Dec 22 (b): this file keeps using the computer's own clock (Date below is the original one). The app gets a corrected
+   * clock when this computer's clock is wrong, see clockSet. */
+  var Date = window.Date;
   var POLL = 1000, HOLD = 4000, TIMEOUT = 25000, MAX_ASSET = 10 * 1024 * 1024;
   /* Connection resilience: a save is never dropped because the database or the connection hiccups. It is kept (also in
    * this browser's storage, so even a page reload does not lose it) and sent again with a short back-off until it is saved. */
-  var WRITE_OPS = { put: 1, patch: 1, delete: 1, asset_put: 1, asset_del: 1 }, WRITE_MAX = 15 * 60000, OUTBOX = 'pet_outbox', DOWN = false;
+  var WRITE_OPS = { put: 1, patch: 1, delete: 1, status: 1, asset_put: 1, asset_del: 1 }, WRITE_MAX = 15 * 60000, OUTBOX = 'pet_outbox', DOWN = false;
   var CID = 'c' + Math.random().toString(36).slice(2) + Date.now().toString(36);
   var SEQ = 0, TICK = 0, PEND = {}, ACK = [], SYNC = false, VERS = {}, STORE = '', ERR = '', lastOk = 0, kickT = null, AWAIT = 0;
   var BOOT = {}, BOOT_OK = false, readyRes, READY = new Promise(function (r) { readyRes = r; });   // BOOT: everything saved so far, delivered with the very first render
@@ -92,8 +95,8 @@
     });
     /* a message with saves carries only the saves, so its answer comes straight back (no waiting behind reads) */
     (ws.length ? ws : ls.slice(0, 4).concat(gs.slice(0, 25))).forEach(function (p) { p.sent = now; p.tk = TICK + 1; reqs.push({ id: p.id, op: p.op, a: p.a }); });
-    AWAIT = now;
-    send('streamlit:setComponentValue', { value: { cid: CID, tick: ++TICK, reqs: reqs, ack: ACK.splice(0), have: haveVers() }, dataType: 'json' });
+    AWAIT = now; SENT[TICK + 1] = now; delete SENT[TICK - 40];
+    send('streamlit:setComponentValue', { value: { cid: CID, tick: ++TICK, reqs: reqs, ack: ACK.splice(0), have: haveVers(), b: window.__BUILD || '' }, dataType: 'json' });
   }
   /* the version of each collection this page already holds: the server sends back only what is newer */
   function haveVers() { var h = {}; try { W.forEach(function (w) { if (w.v != null && (h[w.coll] === undefined || w.v < h[w.coll])) h[w.coll] = w.v; }); Object.keys(BOOT).forEach(function (c) { var b = BOOT[c]; if (b && !b.partial && b.version > 0) h[c] = b.version; }); } catch (e) {} return h; }   // the local copy's version: the server then sends only the documents changed since
@@ -121,6 +124,33 @@
   /* outbox: unsaved changes survive a reload / a dropped connection and are sent again when the page is back */
   /* the server's clock, for things several screens must agree on (who runs the hand-over, the order of schedule saves) */
   var SKEW = null; window.__petNow = function () { return Math.round(Date.now() + (SKEW || 0)); };
+  /* Dec 22 (b): how far this computer's clock is off, measured like a time server does: the server's time in an answer is
+   * compared with the middle of the moment the question left and the moment the answer came; of the last 20 measurements the
+   * quickest one counts. (Before, the delay of a slow answer was counted as clock error, just when the app was busy.)
+   * A computer that is more than 30 seconds off gets a corrected clock for the whole app: shift ends, transfers, the station
+   * clock and the history then use the same time on every screen. A computer with the right time is not touched. */
+  var SENT = {}, CLK = [], OFF = 0, REAL = Date;
+  function clockSet(off) {
+    var o = Math.abs(off) > 30000 ? Math.round(off) : 0; if (o === OFF || (o && OFF && Math.abs(o - OFF) < 2000)) return;
+    OFF = o; try { if (OFF) localStorage.setItem('pet_clock', JSON.stringify({ off: OFF, at: REAL.now() })); else localStorage.removeItem('pet_clock'); } catch (e) {}
+    if (OFF && window.Date === REAL) {
+      var D = function (a, b, c, d, e, f, g) {
+        var n = arguments.length; if (!(this instanceof D)) return new REAL(REAL.now() + OFF).toString();
+        return n === 0 ? new REAL(REAL.now() + OFF) : n === 1 ? new REAL(a) : new REAL(a, b, c === undefined ? 1 : c, d || 0, e || 0, f || 0, g || 0);
+      };
+      D.prototype = REAL.prototype; D.now = function () { return REAL.now() + OFF; }; D.parse = REAL.parse; D.UTC = REAL.UTC; window.Date = D;
+    }
+  }
+  try { var ck0 = JSON.parse(localStorage.getItem('pet_clock') || 'null'); if (ck0 && ck0.off && Math.abs(REAL.now() - ck0.at) < 12 * 3600000) clockSet(+ck0.off); } catch (e) {}
+  function clockTake(re, srv) {
+    var i = String(re || '').lastIndexOf(':'), t0 = i > 0 && re.slice(0, i) === CID ? SENT[re.slice(i + 1)] : 0; if (!t0) return;
+    delete SENT[re.slice(i + 1)]; var t1 = Date.now(), rt = t1 - t0; if (rt < 0 || rt > 15000) return;
+    var o = srv - (t0 + rt / 2); if (CLK.length && Math.abs(o - SKEW) > 20000 + rt) CLK = [];   // the clock of this computer was changed
+    CLK.push({ rt: rt, o: o }); if (CLK.length > 20) CLK.shift();
+    SKEW = CLK.reduce(function (a, b) { return b.rt < a.rt ? b : a; }).o; clockSet(SKEW);
+  }
+  /* Dec 22 (b): is what this page shows really up to date? Only such a page runs the end-of-shift check. */
+  var LASTNOW = 0, LIVEAT = 0; window.__petLive = function () { return SYNC && !DOWN && !CACHED && Date.now() - LIVEAT < 15000; };
   function obRead() { try { return JSON.parse(localStorage.getItem(OUTBOX) || '{}') || {}; } catch (e) { return {}; } }
   function obWrite(o) { try { if (Object.keys(o).length) localStorage.setItem(OUTBOX, JSON.stringify(o)); else localStorage.removeItem(OUTBOX); } catch (e) {} }
   function obAdd(p) { if (p.op === 'asset_put' || p.op === 'asset_del') return; var o = obRead(); o[p.ob] = { op: p.op, a: p.a, t: Date.now() }; obWrite(o); }
@@ -152,7 +182,9 @@
   var KEEP = { act: KEEP_MAX_D(7), att: KEEP_MAX_D(7), avail: 12 * 3600000 }, KEEP_MAX = 7 * 864e5;
   function KEEP_MAX_D(d) { return d * 864e5; }
   function mergeOnly(op, a) { var d = a && a.data; return op === 'patch' && a.c === 'cases' && !!d && !!d.__base && typeof d.__base === 'object' && Object.keys(d).every(function (k) { return k === '__base' || Object.prototype.hasOwnProperty.call(d.__base, k); }); }
-  function keepFor(op, a) { return !a ? 0 : KEEP[a.c] || (mergeOnly(op, a) ? KEEP_MAX : 0); }
+  /* Dec 22 (b): the IM POC on duty and status changes are sent late too (30 minutes): the server keeps whichever is newest */
+  function latestWins(op, a) { return op === 'status' || (!!a && a.c === 'config' && a.id === 'cod'); }
+  function keepFor(op, a) { return !a ? 0 : latestWins(op, a) ? 30 * 60000 : KEEP[a.c] || (mergeOnly(op, a) ? KEEP_MAX : 0); }
   function keepIt(a, op) { return keepFor(op, a) > 0; }
   /* Dec 22: a late case change is no longer dropped as a whole when it also holds plain fields (the first reminder of the day
    * is saved together with the agent's work-day mark). Its list fields (checklist items with their reminders, orders, ...) are
@@ -173,7 +205,7 @@
       var e = o[k];
       if (e && e.op && now - (e.t || 0) > 2 * 60000 && !keepIt(e.a, e.op) && now - (e.t || 0) < KEEP_MAX) { var lp = listPart(e.op, e.a); if (lp) e = { op: e.op, a: lp, t: e.t }; }
       if (!e || !e.op || !WRITE_OPS[e.op] || (now - (e.t || 0) > 2 * 60000 && !(now - (e.t || 0) < keepFor(e.op, e.a)))) return;    // too old: newer data may exist (history, attendance, sign-ins and merged case lists are always sent: a late copy cannot overwrite anything newer)
-      if (e.a && (e.a.c === 'config' || e.a.c === 'seat')) return;   // settings (the shift schedule, ...) are never replayed: a newer copy may have been saved since (Nov 17)
+      if (e.a && (e.a.c === 'config' || e.a.c === 'seat') && !latestWins(e.op, e.a)) return;   // settings (the shift schedule, ...) are never replayed: a newer copy may have been saved since (Nov 17)
       rpc(e.op, e.a).then(function () { try { bump(e.a.c); } catch (x) {} }, function () {});
     });
   }
@@ -193,6 +225,30 @@
   function pollMs() { try { if (document.hidden) return POLL; } catch (e) {} return Date.now() - LASTUSE < 120000 ? 400 : POLL; }
   (function loop() { try { beat(); } catch (e) {} setTimeout(loop, pollMs()); })();
   setInterval(function () { if (SYNC && !DOWN) try { replayOutbox(true); } catch (e) {} }, 60000);   // history/attendance left over from a long outage
+  /* Dec 22 (b): a new version reaches everybody. When the server runs a newer build than this page, a notice counts down and
+   * the page refreshes: after 10 seconds, or up to 60 seconds while something is being typed or a window is open (what is
+   * typed in a case is kept as a draft, the open case opens again). Changes still on their way are sent first and stay in
+   * the outbox. At most twice for the same build, so it can never go round in circles. */
+  var NB = null;
+  function nbTries(b, add) { try { var o = JSON.parse(sessionStorage.getItem('pet_rl') || 'null'); if (!o || o.b !== b || Date.now() - o.t > 600000) o = { b: b, n: 0, t: Date.now() }; if (add) { o.n++; sessionStorage.setItem('pet_rl', JSON.stringify(o)); } return o.n; } catch (e) { return 0; } }
+  function nbShow(n) { try { if (typeof window.__newBuild === 'function') window.__newBuild(n); } catch (e) {} }
+  function newBuild(b) {
+    if (!b || !window.__BUILD || window.__RELOADING) return;
+    if (b === window.__BUILD) { if (NB) { NB = null; nbShow(-1); } return; }
+    if (!NB || NB.b !== b) { if (nbTries(b) >= 2) return; NB = { b: b, t: Date.now() }; setTimeout(nbTick, 0); }
+  }
+  function nbTick() {
+    if (!NB || window.__RELOADING) return;
+    var el = Date.now() - NB.t, safe = true, hid = false; try { safe = typeof window.__safeReload === 'function' ? !!window.__safeReload() : true; } catch (e) {} try { hid = document.visibilityState === 'hidden'; } catch (e) {}
+    var lim = safe ? (hid ? 0 : 10000) : 60000;
+    if (NB.go || el >= lim) {
+      var w = Object.keys(PEND).some(function (k) { return PEND[k].w; });
+      if (w && !NB.w) NB.w = Date.now(); if (w && Date.now() - NB.w < 8000) { AWAIT = 0; flush(); nbShow(0); setTimeout(nbTick, 400); return; }
+      window.__RELOADING = 1; nbTries(NB.b, true); nbShow(0); setTimeout(function () { try { location.reload(); } catch (e) {} }, 150); return;
+    }
+    nbShow(Math.max(1, Math.ceil((lim - el) / 1000))); setTimeout(nbTick, 500);
+  }
+  window.__reloadNow = function () { if (NB) { NB.go = 1; nbTick(); } };
   /* coming back to the tab (browsers slow timers down in background tabs): ask for the latest at once */
   function wake() { if (!SYNC) return; AWAIT = 0; flush(); }
   try { document.addEventListener('visibilitychange', function () { if (!document.hidden) wake(); }); window.addEventListener('focus', wake); window.addEventListener('online', wake); } catch (e) {}
@@ -201,17 +257,9 @@
     var d = ev.data;
     if (!d || d.type !== 'streamlit:render') return;
     var r = (d.args || {}).reply || {};
-    /* Dec 3: the server runs a newer build than this page: reload when it is safe (nothing being typed, no window open; the
-     * app tells through window.__safeReload), at the latest after 3 minutes. Unsaved changes are kept in the outbox. */
-    try { if (r.build && window.__BUILD && r.build !== window.__BUILD && !window.__RELOADING) { if (!window.__NEWB) { window.__NEWB = Date.now(); try { window.__newBuild && window.__newBuild(); } catch (e) {} }
-      /* Dec 3 (c): never in front of the person. Only while the tab is hidden (another tab or window in front), or after 10 minutes
-       * without any use with nothing open and nothing being typed. The page keeps working on the older build until then. */
-      var safe = true; try { safe = typeof window.__safeReload === 'function' ? !!window.__safeReload() : true; } catch (e) { safe = true; }
-      var hidden = document.visibilityState === 'hidden' || (window.parent !== window && (function () { try { return window.parent.document.visibilityState === 'hidden'; } catch (e) { return false; } })());
-      var idle = Date.now() - (LASTUSE || 0) > 600000;
-      if (safe && Date.now() - window.__NEWB > 4000 && (hidden || idle)) { window.__RELOADING = 1; setTimeout(function () { try { location.reload(); } catch (e) {} }, 300); } } } catch (e) {}
+    try { newBuild(r.build); } catch (e) {}
     var first = !SYNC;
-    if (typeof r.now === 'number') { var sk = r.now - Date.now(); SKEW = SKEW == null ? sk : SKEW * 0.8 + sk * 0.2; }   // the server's clock (Nov 17)
+    if (typeof r.now === 'number') { if (SKEW == null) SKEW = r.now - Date.now(); if (r.re) clockTake(String(r.re), r.now); if (r.now > LASTNOW) { LASTNOW = r.now; if (r.vers && !r.down) LIVEAT = Date.now(); } }   // the server's clock (Nov 17)
     if (r.boot && (!BOOT_OK || CACHED)) { BOOT = r.boot; BOOT_OK = true; CACHED = false; window.__petCacheOnly = false; }
     else if (CACHED && r.vers) { BOOT = {}; CACHED = false; window.__petCacheOnly = false; }   // no copy came with the answer: the stored one is dropped and everything is read from the server
     SYNC = true; AWAIT = 0; readyRes();
@@ -276,6 +324,8 @@
   window.__petSync = function (ids, since) { return rpc('pet_sync', { ids: ids, since: since || 0 }, 30000); };
   /* Dec 8: names on the PAT shift schedule (read only, cached on the server for a minute) */
   window.__petStaff = function () { return rpc('pet_staff', {}, 20000); };
+  /* Dec 22 (b): status changes of the people named, written by the server onto the schedule as it is saved now */
+  window.__petStatus = function (list) { return rpc('status', { list: list }).then(function (r) { bump('config'); return r; }); };
   window.__bridge = function (op, args) { return rpc(op, args || {}, 20000); };
 
   /* ---------- live updates ---------- */
@@ -313,8 +363,8 @@
     return {
       id: p.id, path: path,
       get: async function () { return docSnap(await rpc('get', a), p.id); },
-      set: async function (data) { await rpc('put', { c: p.coll, id: p.id, data: data }); bump(p.coll); },
-      update: async function (patch) { await rpc('patch', { c: p.coll, id: p.id, data: patch }); bump(p.coll); },
+      set: async function (data, base) { var a2 = { c: p.coll, id: p.id, data: data }; if (base) a2.base = base; var r = await rpc('put', a2); bump(p.coll); return r; },
+      update: async function (patch) { var r = await rpc('patch', { c: p.coll, id: p.id, data: patch }); bump(p.coll); return r; },
       delete: async function () { await rpc('delete', a); bump(p.coll); },
       onSnapshot: function (cb, err) {
         return sub({ coll: p.coll, cb: cb, err: err, fetch: async function () { var r = await rpc('get', a); return { version: r.version, sig: r.exists ? r.data : null, snap: function () { return docSnap(r, p.id); } }; } });
