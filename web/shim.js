@@ -48,7 +48,7 @@
   /* Nov 19: the kept copy lives in IndexedDB (was localStorage). localStorage holds about 5 MB as text, so with many cases
    * the copy was too big and dropped, and after a reload the dashboard showed only the tiles and no cases until the
    * server answered. IndexedDB has room for it and stores it without turning it into text (no stutter). */
-  var BCACHE = 'pet_boot_cache', CACHED = false, cacheT = null, cacheSig = '', IDBN = 'pet_cache', IDBS = 'kv';
+  var OLDCOPY = false, BCACHE = 'pet_boot_cache', CACHED = false, cacheT = null, cacheSig = '', IDBN = 'pet_cache', IDBS = 'kv';
   function idb() { return new Promise(function (res, rej) { try { var r = indexedDB.open(IDBN, 1); r.onupgradeneeded = function () { r.result.createObjectStore(IDBS); }; r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; } catch (e) { rej(e); } }); }
   function idbGet(k) { return idb().then(function (d) { return new Promise(function (res) { try { var q = d.transaction(IDBS, 'readonly').objectStore(IDBS).get(k); q.onsuccess = function () { res(q.result); }; q.onerror = function () { res(null); }; } catch (e) { res(null); } }); }).catch(function () { return null; }); }
   function idbPut(k, v) { return idb().then(function (d) { return new Promise(function (res) { try { var t = d.transaction(IDBS, 'readwrite'); t.objectStore(IDBS).put(v, k); t.oncomplete = function () { res(true); }; t.onerror = function () { res(false); }; } catch (e) { res(false); } }); }).catch(function () { return false; }); }
@@ -59,7 +59,7 @@
       var sig = JSON.stringify(VERS); if (sig === cacheSig) return; cacheSig = sig;   // only when something changed
       var keep = {};
       Object.keys(BOOT).forEach(function (c) { var b = BOOT[c]; if (b && !b.partial && b.docs && c.charAt(0) !== '_' && !/^assets/.test(c)) keep[c] = b; });
-      var bc = { at: Date.now(), vers: VERS, boot: keep };
+      var bc = { at: Date.now(), f: 2, vers: VERS, boot: keep };
       /* Dec 6 (g): where IndexedDB is blocked (some browsers, in an embedded frame), the copy is kept as text when it fits */
       idbPut('boot', bc).then(function (ok) { try { if (ok) { localStorage.removeItem(BCACHE); return; } var t = JSON.stringify(bc); if (t.length < 2500000) localStorage.setItem(BCACHE, t); } catch (e) {} });
     } catch (e) {}
@@ -68,7 +68,7 @@
    * which often did not finish), so a quick refresh already starts from it */
   var cacheFirst = true;
   function cacheSoon() { if (cacheT) return; var d = cacheFirst ? 2000 : 20000; cacheFirst = false; cacheT = setTimeout(function () { cacheT = null; cacheSave(); }, d); }
-  function cacheUse(bc) { if (!BOOT_OK && bc && bc.boot && bc.vers && Date.now() - (bc.at || 0) < 3 * 864e5) {   /* Dec 6 (g): up to 3 days (was 12 hours: every first opening of the day waited for the server); it is replaced as soon as the server answers */ BOOT = bc.boot; BOOT_OK = true; CACHED = true; VERS = bc.vers; window.__petCacheOnly = true; return true; } return false; }
+  function cacheUse(bc) { if (!BOOT_OK && bc && bc.boot && bc.vers && Date.now() - (bc.at || 0) < 3 * 864e5) {   /* Dec 6 (g): up to 3 days (was 12 hours: every first opening of the day waited for the server); it is replaced as soon as the server answers */ BOOT = bc.boot; BOOT_OK = true; CACHED = true; if (bc.f !== 2) OLDCOPY = true; VERS = bc.vers; window.__petCacheOnly = true; return true; } return false; }
   try { cacheUse(JSON.parse(localStorage.getItem(BCACHE) || 'null')); } catch (e) {}   // the copy kept as text: browsers where IndexedDB is blocked in this frame (see cacheSave)
   var CACHE_P = CACHED ? Promise.resolve(true) : idbGet('boot').then(function (bc) { try { return cacheUse(bc); } catch (e) { return false; } });
   try { document.addEventListener('visibilitychange', function () { if (document.hidden) cacheSave(); }); window.addEventListener('pagehide', cacheSave); } catch (e) {}
@@ -82,44 +82,97 @@
     var now = Date.now(), reqs = [];
     /* one message at a time: while the server is still answering the last one, wait (the answer triggers the next send).
        A second message sent too early can cut the first one off on a slow connection. After HOLD ms we send anyway. */
-    if (AWAIT && now - AWAIT < HOLD) return;
+    /* Dec 22 (c): a save does not wait behind a quiet check that is still being answered (nothing is lost if that one is cut off) */
+    if (AWAIT && now - AWAIT < (NEEDSYNC ? (SYNCN > 2 ? 12000 : SYNCN > 1 ? 6000 : 3000) : HOLD) && !(AWAITQ && now - AWAIT > 20 && Object.keys(PEND).some(function (k) { var p = PEND[k]; return p.w && !p.sent && !(p.after && now < p.after); }))) return;
     /* Nov 18 (16:00): saves go first and every message stays small. Before, all waiting requests went in one message;
      * a report reading a whole month made one very large answer that held up the saves behind it (the delay) and
      * could choke the page (the white screen). Now: every save, then at most 4 list reads and 25 single reads; the
      * rest follow in the next messages. */
-    var ws = [], ls = [], gs = [];
-    Object.keys(PEND).forEach(function (k) {
-      var p = PEND[k];
-      if (p.after && now < p.after) return;                                       // waiting before trying again
-      if (!p.sent || now - p.sent > 10000) (p.w ? ws : p.op === 'list' ? ls : gs).push(p);
+    var ws = [], ls = [], gs = [], busy = {};
+    /* Dec 22 (c): in the order they were made. A later save of the same document never overtakes an earlier one that is still
+     * unanswered or waiting to be sent again; saves of the same document that are both ready go together, in order. */
+    Object.keys(PEND).map(function (k) { return PEND[k]; }).sort(function (a, b) { return a.n - b.n; }).forEach(function (p) {
+      var dk = docKey(p), go = !(p.after && now < p.after) && (!p.sent || now - p.sent > 10000);
+      if (dk) { if (busy[dk]) return; if (!go) { busy[dk] = 1; return; } }
+      if (go) (p.w ? ws : p.op === 'list' ? ls : gs).push(p);
     });
     /* a message with saves carries only the saves, so its answer comes straight back (no waiting behind reads) */
-    (ws.length ? ws : ls.slice(0, 4).concat(gs.slice(0, 25))).forEach(function (p) { p.sent = now; p.tk = TICK + 1; reqs.push({ id: p.id, op: p.op, a: p.a }); });
-    AWAIT = now; SENT[TICK + 1] = now; delete SENT[TICK - 40];
-    send('streamlit:setComponentValue', { value: { cid: CID, tick: ++TICK, reqs: reqs, ack: ACK.splice(0), have: haveVers(), b: window.__BUILD || '' }, dataType: 'json' });
+    (ws.length ? ws : NEEDSYNC ? [] : ls.slice(0, 4).concat(gs.slice(0, 25))).forEach(function (p) { p.sent = now; p.tk = TICK + 1; reqs.push({ id: p.id, op: p.op, a: madeAt(p) }); });
+    AWAIT = now; AWAITQ = !reqs.length && !NEEDSYNC; SENT[TICK + 1] = now; delete SENT[TICK - 40];
+    var m = { cid: CID, tick: ++TICK, reqs: reqs, ack: ACK.splice(0), have: haveVers(), b: window.__BUILD || '', sv: 1 }; if (NEEDSYNC) { m.sync = 1; SYNCN++; }
+    send('streamlit:setComponentValue', { value: m, dataType: 'json' });
   }
+  /* Dec 22 (c): which document a save is about (saves of one document keep their order) */
+  var AWAITQ = false, NEEDSYNC = false, HAVE0 = false, OPENING = false, SYNCN = 0, SYNCF = 0, RT = 0;
+  function docKey(p) { var a = p.a || {}; return p.op === 'status' ? 'config/staff' : (p.op === 'put' || p.op === 'patch' || p.op === 'delete') ? a.c + '/' + a.id : ''; }
+  /* a transfer says when it was made (server time). If it arrives late (the connection was down, or the page was refreshed before
+   * it was sent), the server leaves it out when the case was transferred again in the meantime */
+  function madeAt(p) { var a = p.a; return p.op === 'patch' && a.c === 'cases' && a.data && a.data.owner !== undefined ? Object.assign({}, a, { at: Math.round(p.t0 + (SKEW || 0)) }) : a; }
   /* the version of each collection this page already holds: the server sends back only what is newer */
-  function haveVers() { var h = {}; try { W.forEach(function (w) { if (w.v != null && (h[w.coll] === undefined || w.v < h[w.coll])) h[w.coll] = w.v; }); Object.keys(BOOT).forEach(function (c) { var b = BOOT[c]; if (b && !b.partial && b.version > 0) h[c] = b.version; }); } catch (e) {} return h; }   // the local copy's version: the server then sends only the documents changed since
+  function haveVers() { var h = {}; if (NEEDSYNC) { if (!HAVE0) Object.keys(BOOT).forEach(function (c) { var b = BOOT[c]; if (b && b.docs && !b.partial && b.version > 0) h[c] = b.version; }); return h; } try { W.forEach(function (w) { if (w.v != null && (h[w.coll] === undefined || w.v < h[w.coll])) h[w.coll] = w.v; }); Object.keys(BOOT).forEach(function (c) { var b = BOOT[c]; if (b && !b.partial && b.version > 0) h[c] = b.version; }); } catch (e) {} return h; }   // the local copy's version: the server then sends only the documents changed since
   function kick() { if (kickT) return; kickT = setTimeout(function () { kickT = null; flush(); }, 40); }
   function localRead(op, a) {
     if (!BOOT_OK) return undefined;
     if (op === 'versions') return VERS;
     if (op !== 'get' && op !== 'list') return undefined;
     var b = BOOT[a.c];
+    if (b && b.floor) return floorRead(b, op, a);
     if (b && (VERS[a.c] || 0) !== b.version) return undefined;                  // the local copy is behind: ask the server (the copy is kept, changes are applied to it)
     if (!b) { if (VERS[a.c]) return undefined; b = { version: 0, docs: {} }; }
     if (b.partial) return undefined;
     if (a.w) return undefined;                                                   // filtered reads (one case's history, a date range) go to the server
     /* a copy of only the newest N (first load of the big, growing collections) answers only "newest first, up to N" */
     if (b.top && (op === 'get' ? b.docs[a.id] === undefined : !(a.ob === b.top.ob && a.dir === 'desc' && a.lim && a.lim <= b.top.n))) return undefined;
-    if (op === 'get') { var d = b.docs[a.id]; return { version: b.version, id: a.id, exists: d !== undefined, data: d === undefined ? null : JSON.parse(JSON.stringify(d)) }; }
+    if (op === 'get') { var d = b.docs[a.id]; d = d === undefined ? undefined : JSON.parse(JSON.stringify(d)); if (UNSENT) d = unsentOn(a.c, a.id, d); return { version: b.version, id: a.id, exists: d !== undefined, data: d === undefined ? null : d }; }
     var items = Object.keys(b.docs).map(function (id) { return { id: id, data: JSON.parse(JSON.stringify(b.docs[id])) }; });
+    if (UNSENT) items = unsentList(a.c, items);
     if (a.ob) {
       var f = a.ob, sg = a.dir === 'desc' ? -1 : 1;
       items.sort(function (x, y) { var u = x.data[f], v = y.data[f]; if (u === v) return 0; if (u === undefined || u === null) return -sg; if (v === undefined || v === null) return sg; return (u < v ? -1 : 1) * sg; });
     }
     var lim = a.lim || 1000; if (items.length > lim) items = items.slice(0, lim);
     return { version: b.version, count: items.length, items: items };
+  }
+  /* Dec 22 (c): attendance. The page keeps it too (from a date on), so a log-in reaches every screen as one small record. Before,
+   * each log-in made every open page download the attendance of the last 100 days again, all at once at the start of a shift. */
+  function floorRead(b, op, a) {
+    if ((VERS[a.c] || 0) !== b.version) return undefined;
+    if (op === 'get') { var d = b.docs[a.id]; return d === undefined ? undefined : { version: b.version, id: a.id, exists: true, data: JSON.parse(JSON.stringify(d)) }; }
+    var w = a.w || []; if (w.length !== 1 || a.ob || w[0][0] !== b.floor.f || w[0][1] !== '>=' || !(w[0][2] >= b.floor.v)) return undefined;
+    var it = [], f = b.floor.f, v = w[0][2]; Object.keys(b.docs).forEach(function (id) { var x = b.docs[id]; if (x && typeof x[f] === 'number' && x[f] >= v) it.push({ id: id, data: JSON.parse(JSON.stringify(x)) }); });
+    if (a.lim && it.length > a.lim) return undefined;
+    return { version: b.version, count: it.length, items: it };
+  }
+  /* Dec 22 (c): changes made just before a refresh that are still on their way are shown on top of the copy this page starts
+   * with, so the screen never goes back to the state before them. Each one leaves this list as soon as the server answers. */
+  var UNSENT = null;
+  function unsentLoad() {
+    var o = obRead(), l = []; Object.keys(o).forEach(function (k) { var e = outTake(o[k]); if (e && k.indexOf(CID + ':') !== 0 && e.a && e.a.c === 'cases' && (e.op === 'patch' || e.op === 'put')) l.push({ k: k, t: e.t || 0, n: +k.slice(k.lastIndexOf(':') + 1) || 0, op: e.op, a: e.a }); });
+    l.sort(function (x, y) { return x.t - y.t || x.n - y.n; }); UNSENT = l.length ? l : null;
+  }
+  function unsentDone(k) { if (!UNSENT) return; UNSENT = UNSENT.filter(function (x) { return x.k !== k; }); if (!UNSENT.length) UNSENT = null; }
+  function unsentOn(c, id, d) {
+    UNSENT.forEach(function (x) {
+      if (x.a.c !== c || x.a.id !== id || !x.a.data) return; var v = JSON.parse(JSON.stringify(x.a.data));
+      if (x.op === 'put') { d = v; return; } if (d === undefined) return;
+      Object.keys(v).forEach(function (f) { if (f === '__base' || f === '__own' || f.indexOf('.') >= 0) return; if (v.__base && v.__base[f] !== undefined && Array.isArray(d[f])) { listOn(d, f, v.__base[f], v[f]); return; } d[f] = v[f]; });
+    });
+    return d;
+  }
+  /* what this change did to a list (added, edited, removed entries), applied to the list as it is now: the server does the same */
+  function listOn(d, f, base, loc) {
+    if (!Array.isArray(base) || !Array.isArray(loc)) { d[f] = loc; return; }
+    var key = function (x) { return x && typeof x === 'object' && x.id != null ? 'i:' + x.id : 'j:' + JSON.stringify(x); }, B = {}, L = {}, out = d[f].slice();
+    var at = function (k) { for (var i = 0; i < out.length; i++) if (key(out[i]) === k) return i; return -1; };
+    base.forEach(function (x) { B[key(x)] = JSON.stringify(x); });
+    loc.forEach(function (x) { var k = key(x), i = at(k); L[k] = 1; if (B[k] === undefined) { if (i < 0) out.push(x); } else if (B[k] !== JSON.stringify(x)) { if (i >= 0) out[i] = x; else out.push(x); } });
+    base.forEach(function (x) { var k = key(x); if (!L[k]) { var i = at(k); if (i >= 0) out.splice(i, 1); } }); d[f] = out;
+  }
+  function unsentList(c, items) {
+    var ids = {}, seen = {}; UNSENT.forEach(function (x) { if (x.a.c === c) ids[x.a.id] = 1; });
+    items.forEach(function (it) { if (ids[it.id]) { seen[it.id] = 1; it.data = unsentOn(c, it.id, it.data); } });
+    Object.keys(ids).forEach(function (id) { if (!seen[id]) { var d = unsentOn(c, id, undefined); if (d !== undefined) items.push({ id: id, data: d }); } });
+    return items;
   }
   /* outbox: unsaved changes survive a reload / a dropped connection and are sent again when the page is back */
   /* the server's clock, for things several screens must agree on (who runs the hand-over, the order of schedule saves) */
@@ -144,23 +197,23 @@
   try { var ck0 = JSON.parse(localStorage.getItem('pet_clock') || 'null'); if (ck0 && ck0.off && Math.abs(REAL.now() - ck0.at) < 12 * 3600000) clockSet(+ck0.off); } catch (e) {}
   function clockTake(re, srv) {
     var i = String(re || '').lastIndexOf(':'), t0 = i > 0 && re.slice(0, i) === CID ? SENT[re.slice(i + 1)] : 0; if (!t0) return;
-    delete SENT[re.slice(i + 1)]; var t1 = Date.now(), rt = t1 - t0; if (rt < 0 || rt > 15000) return;
+    delete SENT[re.slice(i + 1)]; var t1 = Date.now(), rt = t1 - t0; if (rt >= 0) RT = RT ? RT * .6 + Math.min(rt, 8000) * .4 : rt; if (rt < 0 || rt > 15000) return;
     var o = srv - (t0 + rt / 2); if (CLK.length && Math.abs(o - SKEW) > 20000 + rt) CLK = [];   // the clock of this computer was changed
     CLK.push({ rt: rt, o: o }); if (CLK.length > 20) CLK.shift();
     SKEW = CLK.reduce(function (a, b) { return b.rt < a.rt ? b : a; }).o; clockSet(SKEW);
   }
   /* Dec 22 (b): is what this page shows really up to date? Only such a page runs the end-of-shift check. */
-  var LASTNOW = 0, LIVEAT = 0; window.__petLive = function () { return SYNC && !DOWN && !CACHED && Date.now() - LIVEAT < 15000; };
+  var LASTNOW = 0, LIVEAT = 0; window.__petLive = function () { return SYNC && !DOWN && !CACHED && !NEEDSYNC && Date.now() - LIVEAT < 15000; };
   function obRead() { try { return JSON.parse(localStorage.getItem(OUTBOX) || '{}') || {}; } catch (e) { return {}; } }
   function obWrite(o) { try { if (Object.keys(o).length) localStorage.setItem(OUTBOX, JSON.stringify(o)); else localStorage.removeItem(OUTBOX); } catch (e) {} }
-  function obAdd(p) { if (p.op === 'asset_put' || p.op === 'asset_del') return; var o = obRead(); o[p.ob] = { op: p.op, a: p.a, t: Date.now() }; obWrite(o); }
+  function obAdd(p) { if (p.op === 'asset_put' || p.op === 'asset_del') return; var o = obRead(); o[p.ob] = { op: p.op, a: p.a, t: p.t0 }; obWrite(o); }
   function obDel(p) { if (!p.ob) return; var o = obRead(); if (o[p.ob]) { delete o[p.ob]; obWrite(o); } }
-  function rpc(op, a, timeout) {
+  function rpc(op, a, timeout, t0, uk) {
     var loc = localRead(op, a);                                                  // (our own writes come back as a small change, see 'delta')
     if (loc !== undefined) return Promise.resolve(loc);
     return new Promise(function (resolve, reject) {
       var id = ++SEQ, w = !!WRITE_OPS[op];
-      var p = PEND[id] = { id: id, op: op, a: a, resolve: resolve, reject: reject, sent: 0, w: w, due: Date.now() + Math.max(timeout || TIMEOUT, w ? WRITE_MAX : 0) };
+      var p = PEND[id] = { id: id, n: id, t0: t0 || Date.now(), uk: uk, op: op, a: a, resolve: resolve, reject: reject, sent: 0, w: w, due: Date.now() + Math.max(timeout || TIMEOUT, w ? WRITE_MAX : 0) };
       if (w) { p.ob = CID + ':' + id; obAdd(p); }
       kick();
     });
@@ -194,20 +247,58 @@
     var o = { __base: {} }, n = 0; Object.keys(b).forEach(function (k) { if (k !== '__base' && d[k] !== undefined) { o[k] = d[k]; o.__base[k] = b[k]; n++; } });
     return n ? { c: a.c, id: a.id, data: o } : null;
   }
-  function obKeepLists(p) { var lp = listPart(p.op, p.a), o = obRead(), e = p.ob && o[p.ob]; if (!lp || !e) { obDel(p); return; } o[p.ob] = { op: p.op, a: lp, t: e.t }; obWrite(o); }
+  /* Dec 22 (c): the same for a transfer that could not be sent for more than 2 minutes: who the case went to is still sent, for
+   * 30 minutes. The server leaves it out if the case was transferred again since (it compares the times of the transfers). */
+  var OWNF = ['owner', 'qho', 'credit', 'credits', 'ownh', 'xfer', 'eos', 'bal', 'hop', 'rr', 'nw', 'xreq'];
+  function ownPart(op, a, age) {
+    var d = a && a.data; if (op !== 'patch' || !a || a.c !== 'cases' || !d || d.owner === undefined || d.__own || !d.xfer || !d.xfer.at || !(age < 30 * 60000)) return null;
+    var lp = listPart(op, a), o = lp ? lp.data : {}; OWNF.forEach(function (k) { if (d[k] !== undefined) o[k] = d[k]; });
+    return { c: a.c, id: a.id, data: o };
+  }
+  /* what is still sent of a change left by a previous page: { op, a, t }, or null when it is too old (a newer value may exist) */
+  function outTake(e) {
+    if (!e || !e.op || !WRITE_OPS[e.op]) return null; var age = Date.now() - (e.t || 0);
+    if (age > 2 * 60000 && !keepIt(e.a, e.op) && age < KEEP_MAX) { var lp = ownPart(e.op, e.a, age) || listPart(e.op, e.a); if (!lp) return null; return { op: e.op, a: lp, t: e.t }; }
+    if (age > 2 * 60000 && !(age < keepFor(e.op, e.a))) return null;    // too old: newer data may exist (history, attendance, sign-ins and merged case lists are always sent: a late copy cannot overwrite anything newer)
+    if (e.a && (e.a.c === 'config' || e.a.c === 'seat') && !latestWins(e.op, e.a)) return null;   // settings (the shift schedule, ...) are never replayed: a newer copy may have been saved since (Nov 17)
+    return e;
+  }
+  function obKeepLists(p) { var lp = ownPart(p.op, p.a, Date.now() - p.t0) || listPart(p.op, p.a), o = obRead(), e = p.ob && o[p.ob]; if (!lp || !e) { obDel(p); return; } o[p.ob] = { op: p.op, a: lp, t: e.t }; obWrite(o); }
   function replayOutbox(mine) {
     var live = {}; Object.keys(PEND).forEach(function (k) { if (PEND[k].ob) live[PEND[k].ob] = 1; });
     var o = obRead(), now = Date.now(), keys = Object.keys(o).filter(function (k) { return mine ? (!live[k] && keepIt(o[k] && o[k].a, o[k] && o[k].op)) : k.indexOf(CID + ':') !== 0; });
-    keys.sort(function (x, y) { return (o[x].t || 0) - (o[y].t || 0); });
+    var no = function (k) { return +k.slice(k.lastIndexOf(':') + 1) || 0; };
+    keys.sort(function (x, y) { return (o[x].t || 0) - (o[y].t || 0) || no(x) - no(y); });
     if (!keys.length) return;
     var cur = obRead(); keys.forEach(function (k) { delete cur[k]; }); obWrite(cur);   // each one is re-added under this page while it is sent
     keys.forEach(function (k) {
-      var e = o[k];
-      if (e && e.op && now - (e.t || 0) > 2 * 60000 && !keepIt(e.a, e.op) && now - (e.t || 0) < KEEP_MAX) { var lp = listPart(e.op, e.a); if (lp) e = { op: e.op, a: lp, t: e.t }; }
-      if (!e || !e.op || !WRITE_OPS[e.op] || (now - (e.t || 0) > 2 * 60000 && !(now - (e.t || 0) < keepFor(e.op, e.a)))) return;    // too old: newer data may exist (history, attendance, sign-ins and merged case lists are always sent: a late copy cannot overwrite anything newer)
-      if (e.a && (e.a.c === 'config' || e.a.c === 'seat') && !latestWins(e.op, e.a)) return;   // settings (the shift schedule, ...) are never replayed: a newer copy may have been saved since (Nov 17)
-      rpc(e.op, e.a).then(function () { try { bump(e.a.c); } catch (x) {} }, function () {});
+      var e = outTake(o[k]); if (!e) { unsentDone(k); return; }
+      var end = function () { unsentDone(k); try { bump(e.a.c); } catch (x) {} };
+      rpc(e.op, e.a, 0, e.t, k).then(end, end);
     });
+  }
+  try { unsentLoad(); } catch (e) {}
+  /* Dec 22 (c): opening. The first message says which versions this browser kept from last time (and carries the changes that
+   * were still waiting to be sent); the answer brings only what changed since. Before, every refresh downloaded all cases, the
+   * history and the settings again. Whoever refreshes three times within a minute gets everything again, as before. */
+  function opening(r) {
+    if (SKEW == null && typeof r.now === 'number') SKEW = r.now - Date.now();
+    STORE = r.store || STORE; DOWN = !!r.down;
+    if (SYNC) { if (!NEEDSYNC) { AWAIT = 0; flush(); } return; }                  // the connection was renewed: ask for what changed meanwhile
+    if (OPENING) return; OPENING = true;
+    try { var l = (JSON.parse(localStorage.getItem('pet_opens') || '[]') || []).filter(function (t) { return Date.now() - t < 60000; }); HAVE0 = l.length >= 2; l.push(Date.now()); localStorage.setItem('pet_opens', JSON.stringify(l.slice(-3))); } catch (e) {}
+    var go = function () { if (SYNC) return; NEEDSYNC = true; SYNC = true; AWAIT = 0; if (OLDCOPY) HAVE0 = true; try { replayOutbox(); } catch (e) {} flush(); };
+    Promise.race([CACHE_P, new Promise(function (res) { setTimeout(res, 1200); })]).then(go, go);
+  }
+  function takeSync(r) {
+    var keep = CACHED && !HAVE0 ? BOOT : {}, nb = {}, bad = false;
+    Object.keys(r.boot || {}).forEach(function (c) { nb[c] = r.boot[c]; });
+    Object.keys(r.delta || {}).forEach(function (c) {
+      var dl = r.delta[c], b = keep[c]; if (!b || !b.docs || b.version !== dl.from) { bad = true; return; }
+      Object.keys(dl.docs).forEach(function (id) { var d = dl.docs[id]; if (d === null) delete b.docs[id]; else b.docs[id] = d; }); b.version = dl.version; nb[c] = b;
+    });
+    if (bad) { HAVE0 = true; return false; }                                     // should not happen: ask for everything
+    BOOT = nb; BOOT_OK = true; CACHED = false; NEEDSYNC = HAVE0 = false; window.__petCacheOnly = false; return true;
   }
   function beat() {
     var now = Date.now();
@@ -223,7 +314,10 @@
   var LASTUSE = Date.now();
   try { ['pointerdown', 'keydown', 'wheel', 'touchstart', 'input'].forEach(function (ev) { addEventListener(ev, function () { LASTUSE = Date.now(); }, { passive: true, capture: true }); }); } catch (e) {}
   function pollMs() { try { if (document.hidden) return POLL; } catch (e) {} return Date.now() - LASTUSE < 120000 ? 400 : POLL; }
-  (function loop() { try { beat(); } catch (e) {} setTimeout(loop, pollMs()); })();
+  /* Dec 22 (c): when answers take long (the server or the connection is overloaded), quiet checks leave more room between them,
+   * so saves are answered first. With normal answers nothing changes. */
+  function gapMs() { var g = pollMs(); return RT > 700 ? Math.max(g, Math.min(4000, RT)) : g; }
+  (function loop() { try { beat(); } catch (e) {} setTimeout(loop, gapMs()); })();
   setInterval(function () { if (SYNC && !DOWN) try { replayOutbox(true); } catch (e) {} }, 60000);   // history/attendance left over from a long outage
   /* Dec 22 (b): a new version reaches everybody. When the server runs a newer build than this page, a notice counts down and
    * the page refreshes: after 10 seconds, or up to 60 seconds while something is being typed or a window is open (what is
@@ -258,11 +352,18 @@
     if (!d || d.type !== 'streamlit:render') return;
     var r = (d.args || {}).reply || {};
     try { newBuild(r.build); } catch (e) {}
-    var first = !SYNC;
+    if (r.lazy) { opening(r); return; }
+    var first = !SYNC, wait = false, synced = false;
+    if (NEEDSYNC) {
+      if (r.boot && !r.sync) NEEDSYNC = false;
+      else if (r.sync) { synced = takeSync(r); wait = !synced; }
+      else if (r.vers && !r.down && ++SYNCF >= 4) NEEDSYNC = false;              // no copy to be had: everything is read from the server, one by one
+      else wait = true;                                                          // the database is just starting: what is shown stays, the next message asks again
+    }
     if (typeof r.now === 'number') { if (SKEW == null) SKEW = r.now - Date.now(); if (r.re) clockTake(String(r.re), r.now); if (r.now > LASTNOW) { LASTNOW = r.now; if (r.vers && !r.down) LIVEAT = Date.now(); } }   // the server's clock (Nov 17)
-    if (r.boot && (!BOOT_OK || CACHED)) { BOOT = r.boot; BOOT_OK = true; CACHED = false; window.__petCacheOnly = false; }
-    else if (CACHED && r.vers) { BOOT = {}; CACHED = false; window.__petCacheOnly = false; }   // no copy came with the answer: the stored one is dropped and everything is read from the server
-    SYNC = true; AWAIT = 0; readyRes();
+    if (r.boot && !r.sync && (!BOOT_OK || CACHED)) { BOOT = r.boot; BOOT_OK = true; CACHED = false; window.__petCacheOnly = false; }
+    else if (CACHED && r.vers && !wait) { BOOT = {}; CACHED = false; window.__petCacheOnly = false; }   // no copy came with the answer: the stored one is dropped and everything is read from the server
+    SYNC = true; AWAIT = 0; if (!wait) readyRes();
     STORE = r.store || STORE;
     DOWN = !!r.down;
     ERR = r.ok === false && !DOWN ? (r.err || 'storage error') : '';
@@ -273,18 +374,26 @@
       delete PEND[id]; ACK.push(+id);
       var x = res[id] || {};
       if (x.err && x.err.code === 'unavailable' && (p.w || x.err.retry) && retryLater(p)) return;   // kept: sent again shortly
-      lastOk = Date.now(); obDel(p);
+      lastOk = Date.now(); obDel(p); if (p.uk) unsentDone(p.uk);
       if (x.err) p.reject(mkErr(x.err.message || 'Request failed', x.err.code || 'unavailable')); else p.resolve(x.ok === undefined ? null : x.ok);
     });
+    if (wait) { if (synced === false && HAVE0) kick(); return; }
     if (r.fresh && BOOT_OK) Object.keys(r.fresh).forEach(function (c) { var f = r.fresh[c]; if (f && f.docs && (!BOOT[c] || BOOT[c].version !== f.version)) BOOT[c] = f; });   // changed data that came with the answer: watchers read it from here
     /* only the documents that changed since this page's copy: applied in place (fast, small) */
-    if (r.delta && BOOT_OK) Object.keys(r.delta).forEach(function (c) {
+    if (r.delta && BOOT_OK && !synced) Object.keys(r.delta).forEach(function (c) {
       var dl = r.delta[c], b = BOOT[c];
-      if (!dl || !dl.docs || !b || b.partial || b.version !== dl.from) return;    // not the version it was made for: the whole collection is fetched instead
+      if (!dl || !dl.docs || !b || b.partial || b.version < dl.from || b.version > dl.version) return;    // not the version it was made for: the whole collection is fetched instead (a copy that is a little newer than `from` is fine: the documents are the latest)
       Object.keys(dl.docs).forEach(function (id) { var d = dl.docs[id]; if (d === null) delete b.docs[id]; else b.docs[id] = d; });
       b.version = dl.version;
     });
+    /* Dec 22 (c): the documents this page just saved, as they are on the server now */
+    var mine = []; if (r.own && BOOT_OK) Object.keys(r.own).forEach(function (c) {
+      var b = BOOT[c], ch = false; if (!b || !b.docs || b.partial) return;
+      Object.keys(r.own[c]).forEach(function (id) { var d = r.own[c][id]; if (d === null) { if (b.docs[id] !== undefined) { delete b.docs[id]; ch = true; } } else if (JSON.stringify(b.docs[id]) !== JSON.stringify(d)) { b.docs[id] = d; ch = true; } });
+      if (ch) mine.push(c);
+    });
     if (r.vers) { VERS = r.vers; onVers(); cacheSoon(); }
+    mine.forEach(function (c) { try { bump(c); } catch (e) {} });
     /* Dec 3: a message can be replaced by the next one before the server reads it (the newest value wins, as in Streamlit).
      * A save still unanswered after two later messages were answered is sent again at once (was: after 10 s).
      * The server never applies the same request twice, so sending it again is safe. */
