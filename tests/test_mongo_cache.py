@@ -50,6 +50,12 @@ class Coll:
 
     def find_one_and_update(self, q, u, upsert=False, return_document=None, projection=None):
         hit()
+        if "$set" in u:                                  # Dec 22 (c): a patch gets the saved document back in the same call
+            v = self.d.get(q["_id"])
+            if v is None or any(v.get(k) != x for k, x in q.items()):
+                return None
+            v.update(u["$set"])
+            return dict(v)
         v = self.d.setdefault(q["_id"], {"_id": q["_id"], "v": 0})
         v["v"] = v.get("v", 0) + u["$inc"]["v"]
         return dict(v)
@@ -186,7 +192,12 @@ class MongoCache(unittest.TestCase):
         self.s.list("ann", None, False, 0)
         app.execute(self.s, "put", {"c": "ann", "id": "y", "data": {"ts": 2}})
         self.s.list("ann", None, False, 0)
-        self.assertEqual(len([k for k in self.s._reads if k[1] == "ann"]), 1)
+        self.assertEqual([k for k in self.s._reads if k[1] == "ann"], [])     # Dec 22 (c): one copy in memory, no old lists
+        self.assertEqual(sorted(self.s._m["ann"].docs), ["x", "y"])
+        for i in range(4000):                                                 # a growing collection: only the newest stay
+            self.s._apply("act", "n%05d" % i, {"_id": "n%05d" % i, "ts": 10_000 + i, "_updated": 1})
+        self.assertLess(len(self.s._m["act"].docs), app.BOOT_TOP["act"] + 6 * app.MIRROR_SPARE)
+        self.assertEqual([i for i, _ in self.s.list("act", "ts", True, 3)], ["n03999", "n03998", "n03997"])
 
 
 if __name__ == "__main__":

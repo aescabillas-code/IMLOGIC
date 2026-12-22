@@ -1312,7 +1312,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     check('cases today are split into handover and new', q === JSON.stringify({ ho: 1, nw: seq.filter(x => x === 'Rr Cy').length }), q);
     A.run("setDash('active');render()");
     const al = String(A.els['agent-list'].innerHTML);
-    check('Agent Status shows the handover count first, then the new cases', /↪ 1 handover<\/span> <span[^>]*>\d+ new/.test(al));
+    check('Agent Status shows the name and the status only (Dec 22 (c): no "Cases today" column; the counts above stay for productivity)', /Rr Cy/.test(al) && />Status<\/th><\/tr>/.test(al) && !/Cases today|handover<\/span>|None yet/.test(al));
     A.run("STAFF.forEach(p=>{if(!isMgr(p))p.status='unavailable'});CASES.unshift(mkCase('RR-Q','Queue',{nw:1}));STAFF.find(p=>p.name==='Rr Ben').status='available';eosCheck()");
     check('a new case waiting in the queue goes to the next agent and counts as new for them', A.run("getCase('RR-Q').owner") === 'Rr Ben' && A.run("credOf(getCase('RR-Q')).n") === 'Rr Ben');
   }
@@ -1387,7 +1387,7 @@ let A; const setv = (id, v) => { A.ctx.document.getElementById(id).value = v; };
     check('her new cases stayed with Amy (5 new + 20 hand-over)', L('Rl Amy') === 25);
     A.run("render()");
     const alh = String(A.els['agent-list'].innerHTML);
-    check('Agent Status shows only the counts (handover worked + new), no share computation', !/÷|Hand-over share/.test(alh) && /handover<\/span> <span[^>]*>\d+ new/.test(alh));
+    check('Agent Status shows no counts and no share computation', /Rl Amy/.test(alh) && !/÷|Hand-over share|handover<\/span>|Cases today/.test(alh));
     A.run("CASES.filter(c=>c.owner==='Rl Amy'&&isHo(c)).forEach(c=>c.closed=true);STAFF.push(" + JSON.stringify(ag('Rl Dan', -5, 400)) + ");ME={role:'agent',name:'Rl Dan'};localStorage.setItem('pet_signed_in_at',String(Date.now()));localStorage.removeItem('pat_bal_ok')");
     A.run('balanceCatchUp(true)');
     check('a late agent gets the share of the open hand-over cases: 80 ÷ 6 = 13 (a giver with none open is skipped)', H('Rl Dan') === 13 && H('Rl Amy') === 0, ['Rl Amy', 'Rl Ben', 'Rl Cat', 'Rl Dee', 'Rl Eve', 'Rl Dan'].map(H));

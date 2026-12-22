@@ -163,7 +163,7 @@ class NewVersion(unittest.TestCase):
             self.st.session_state[key] = value
 
         def comp(reply, key, default):
-            self.keys.append((key, "boot" in reply, reply.get("build")))
+            self.keys.append((key, "lazy" in reply, reply.get("build")))     # lazy (Dec 22 c): a page that just opened
             return self.st.session_state.get(key)
         app._bridge_run(self.st, comp, self.br)
 
